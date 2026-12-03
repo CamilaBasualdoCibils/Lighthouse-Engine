@@ -25,6 +25,7 @@ public:
 #ifdef LIGHTHOUSE_IMGUI
     ToolBox& GetToolBox() noexcept { return m_toolBox; }
 #endif
+    XRSystem& GetXRSystem() noexcept { return m_xr; }
     InputSystem& GetInputSystem() noexcept { return m_input; }
     const InputSystem& GetInputSystem() const noexcept { return m_input; }
     WindowManager& GetWindowManager() noexcept { return m_windows; }
@@ -36,6 +37,7 @@ private:
 #endif
     WindowManager m_windows;
     InputSystem m_input;
+    XRSystem m_xr;
     std::unique_ptr<RenderGraphComposer> m_renderer;
     BackendSelectionResult m_backend;
 };

@@ -11,7 +11,10 @@ public:
         explicit Commands(std::vector<std::string>& events) : events(events) {}
         void Begin() override { events.push_back("begin"); }
         void End() override { events.push_back("end"); }
-        void MemoryBarrier(const MemoryBarrierDesc& desc) override {
+        void PipelineBarrier(const DependencyInfo& dependency) override {
+            assert(dependency.memoryBarriers.size() == 1);
+            assert(dependency.imageBarriers.empty() && dependency.bufferBarriers.empty());
+            const auto& desc = dependency.memoryBarriers.front();
             assert(desc.srcStageMask == Flags<PipelineStage>(PipelineStage::ComputeShader));
             assert(desc.srcAccessMask == Flags<PipelineAccess>(PipelineAccess::ShaderStorageWrite));
             assert(desc.dstStageMask == Flags<PipelineStage>(PipelineStage::FragmentShader));
@@ -164,10 +167,10 @@ void CheckGraphSubmission() {
             gpu.events.push_back("execute");
             // Only the second callback requests a barrier, inside its debug group.
             if (std::string_view(name) == "second")
-                ctx.commandList->MemoryBarrier({.srcStageMask = PipelineStage::ComputeShader,
+                ctx.commandList->PipelineBarrier({.memoryBarriers = std::array{MemoryBarrierDesc{.srcStageMask = PipelineStage::ComputeShader,
                     .srcAccessMask = PipelineAccess::ShaderStorageWrite,
                     .dstStageMask = PipelineStage::FragmentShader,
-                    .dstAccessMask = PipelineAccess::ShaderStorageRead});
+                    .dstAccessMask = PipelineAccess::ShaderStorageRead}}});
             ctx.waits.push_back({});
             ctx.signals.push_back({});
             ctx.afterSubmit = [&] { gpu.events.push_back("after"); };

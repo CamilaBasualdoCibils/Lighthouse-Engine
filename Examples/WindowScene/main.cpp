@@ -1,7 +1,11 @@
 #include <Lighthouse/Backends/Input/GLFW/GLFWInputBackend.hpp>
 #include <Lighthouse/Engine/Engine.hpp>
+#ifdef LIGHTHOUSE_EXAMPLE_OpenGL
 #include <Lighthouse/Backends/Render/OpenGL/OpenGLBackend.hpp>
+#endif
+#ifdef LIGHTHOUSE_EXAMPLE_Vulkan
 #include <Lighthouse/Backends/Render/Vulkan/VulkanBackend.hpp>
+#endif
 #ifdef LIGHTHOUSE_IMGUI
 #include <Lighthouse/Engine/Rendering/ImGuiView.hpp>
 #include <imgui.h>
@@ -40,7 +44,11 @@ int main() {
     Lighthouse::Config config{.name = "Lighthouse Window and Scene Example",
         .graphics = {.selection = Lighthouse::BackendSelection::FirstAvailable}};
     config.AddInputBackend<Lighthouse::GLFWInputBackend>();
+#ifdef LIGHTHOUSE_EXAMPLE_OpenGL
     config.AddRenderBackend<Lighthouse::OpenGLBackend>();
+#endif
+#ifdef LIGHTHOUSE_EXAMPLE_Vulkan
     config.AddRenderBackend<Lighthouse::VulkanBackend>();
+#endif
     return Lighthouse::Run<WindowSceneExample>(config);
 }

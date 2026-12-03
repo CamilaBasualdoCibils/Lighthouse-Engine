@@ -1,6 +1,7 @@
 #pragma once
 
 #include <string>
+#include <Lighthouse/Engine/XR/XRSystem.hpp>
 #include <Lighthouse/Engine/Input/InputSystem.hpp>
 
 #include <Lighthouse/Engine/Graphics/GraphicsBackend.hpp>
@@ -14,6 +15,10 @@ struct Config {
     InputConfig input;
     Resolution resolution{};
     bool vsync{true};
+    XRConfig xr;
+
+    template <typename BackendType>
+    void AddXRBackend() { xr.AddBackend<BackendType>(); }
 
     template <typename BackendType>
     void AddRenderBackend() { graphics.AddBackend<BackendType>(); }

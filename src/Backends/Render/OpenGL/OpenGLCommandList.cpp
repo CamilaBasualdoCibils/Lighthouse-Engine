@@ -588,10 +588,30 @@ std::uint32_t Detail::OpenGLMemoryBarrierBits(const MemoryBarrierDesc& desc)
     return GL_ALL_BARRIER_BITS;
   return bits;
 }
+void OpenGLCommandList::PipelineBarrier(const DependencyInfo& info)
+{
+  if (!Begun)
+    throw std::logic_error("Begin command recording first");
+  std::uint32_t bits{};
+  const auto collect = [&](const auto& barriers)
+  {
+    for (const auto& barrier : barriers)
+      bits |= Detail::OpenGLMemoryBarrierBits({barrier.srcStageMask, barrier.srcAccessMask,
+                                             barrier.dstStageMask, barrier.dstAccessMask});
+  };
+  collect(info.memoryBarriers);
+  collect(info.bufferBarriers);
+  collect(info.imageBarriers);
+  if (bits || info.textureFeedback)
+    m_commands.emplace_back(BarrierCommand{bits, info.textureFeedback});
+}
+
 void OpenGLCommandList::BarrierCommand::Execute(OpenGLRenderDevice*) const
 {
-  if (const auto bits = Detail::OpenGLMemoryBarrierBits(desc))
-    glMemoryBarrier(bits);
+  if (memoryBits)
+    glMemoryBarrier(memoryBits);
+  if (textureFeedback)
+    glTextureBarrier();
 }
 void OpenGLCommandList::DebugCommand::Execute(OpenGLRenderDevice* device) const
 {

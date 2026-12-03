@@ -53,47 +53,93 @@ void VulkanCommandList::Clear()
 {
   m_impl->command.reset({}, m_impl->device.dispatch);
 }
-void VulkanCommandList::MemoryBarrier(const MemoryBarrierDesc& desc)
+void VulkanCommandList::PipelineBarrier(const DependencyInfo& info)
 {
-  vk::MemoryBarrier2 barrier(
-      vk::PipelineStageFlags2(
-          static_cast<VkPipelineStageFlags2>(desc.srcStageMask)),
-      vk::AccessFlags2(static_cast<VkAccessFlags2>(desc.srcAccessMask)),
-      vk::PipelineStageFlags2(
-          static_cast<VkPipelineStageFlags2>(desc.dstStageMask)),
-      vk::AccessFlags2(static_cast<VkAccessFlags2>(desc.dstAccessMask)));
-  vk::DependencyInfo dependency;
-  dependency.setMemoryBarriers(barrier);
-  m_impl->command.pipelineBarrier2(dependency, m_impl->device.dispatch);
-}
-void VulkanCommandList::ImageBarrier(const ImageBarrierDesc& desc)
-{
+  if (info.memoryBarriers.empty() && info.bufferBarriers.empty() && info.imageBarriers.empty())
+    return;
   auto& d = m_impl->device;
-  vk::ImageMemoryBarrier2 barrier;
-  barrier
-      .setSrcStageMask(vk::PipelineStageFlags2(
-          static_cast<VkPipelineStageFlags2>(desc.srcStageMask)))
-      .setSrcAccessMask(
-          vk::AccessFlags2(static_cast<VkAccessFlags2>(desc.srcAccessMask)))
-      .setDstStageMask(vk::PipelineStageFlags2(
-          static_cast<VkPipelineStageFlags2>(desc.dstStageMask)))
-      .setDstAccessMask(
-          vk::AccessFlags2(static_cast<VkAccessFlags2>(desc.dstAccessMask)))
-      .setOldLayout(static_cast<vk::ImageLayout>(desc.oldLayout))
-      .setNewLayout(static_cast<vk::ImageLayout>(desc.newLayout))
-      .setSrcQueueFamilyIndex(vk::QueueFamilyIgnored)
-      .setDstQueueFamilyIndex(vk::QueueFamilyIgnored)
-      .setImage(d.images.at(desc.image).native)
-      .setSubresourceRange(vk::ImageSubresourceRange(
-          Aspect(desc.subresource.aspectMask), desc.subresource.baseMipLevel,
-          desc.subresource.mipLevelCount, desc.subresource.baseArrayLayer,
-          desc.subresource.layerCount));
+  const auto setScopes = [](auto& native, const auto& barrier)
+  {
+    native.setSrcStageMask(vk::PipelineStageFlags2(*barrier.srcStageMask))
+        .setSrcAccessMask(vk::AccessFlags2(*barrier.srcAccessMask))
+        .setDstStageMask(vk::PipelineStageFlags2(*barrier.dstStageMask))
+        .setDstAccessMask(vk::AccessFlags2(*barrier.dstAccessMask));
+  };
+  const auto setOwnership = [&](auto& native, const auto& barrier, bool concurrent)
+  {
+    auto source = VK_QUEUE_FAMILY_IGNORED;
+    auto destination = VK_QUEUE_FAMILY_IGNORED;
+    if (barrier.ownership && !concurrent)
+    {
+      source = d.queues.at(barrier.ownership->sourceQueue).family;
+      destination = d.queues.at(barrier.ownership->destinationQueue).family;
+      if (source == destination)
+        source = destination = VK_QUEUE_FAMILY_IGNORED;
+    }
+    native.setSrcQueueFamilyIndex(source).setDstQueueFamilyIndex(destination);
+  };
+
+  std::vector<vk::MemoryBarrier2> memory(info.memoryBarriers.size());
+  for (std::size_t i = 0; i < memory.size(); ++i)
+    setScopes(memory[i], info.memoryBarriers[i]);
+
+  std::vector<vk::BufferMemoryBarrier2> buffers(info.bufferBarriers.size());
+  for (std::size_t i = 0; i < buffers.size(); ++i)
+  {
+    const auto& barrier = info.bufferBarriers[i];
+    auto& native = buffers[i];
+    const auto& buffer = d.buffers.at(barrier.buffer);
+    Require(barrier.offset < buffer.desc.size && barrier.size &&
+                (barrier.size == UINT64_MAX || barrier.size <= buffer.desc.size - barrier.offset),
+            "Buffer barrier range exceeds the buffer");
+    setScopes(native, barrier);
+    setOwnership(native, barrier, d.queueFamilies.size() > 1);
+    native.setBuffer(buffer.native).setOffset(barrier.offset)
+        .setSize(barrier.size == UINT64_MAX ? VK_WHOLE_SIZE : barrier.size);
+  }
+
+  std::vector<vk::ImageMemoryBarrier2> images(info.imageBarriers.size());
+  for (std::size_t i = 0; i < images.size(); ++i)
+  {
+    const auto& barrier = info.imageBarriers[i];
+    const auto& range = barrier.subresource;
+    auto& native = images[i];
+    const auto& image = d.images.at(barrier.image);
+    Require(!range.aspectMask.Empty() && range.mipLevelCount && range.layerCount &&
+                range.baseMipLevel < image.desc.mipLevels &&
+                range.mipLevelCount <= image.desc.mipLevels - range.baseMipLevel &&
+                range.baseArrayLayer < image.desc.arrayLayers &&
+                range.layerCount <= image.desc.arrayLayers - range.baseArrayLayer,
+            "Image barrier range exceeds the image");
+    setScopes(native, barrier);
+    const bool concurrent = d.queueFamilies.size() > 1 && (image.allocation || image.swap);
+    setOwnership(native, barrier, concurrent);
+    native.setOldLayout(static_cast<vk::ImageLayout>(barrier.oldLayout))
+        .setNewLayout(static_cast<vk::ImageLayout>(barrier.newLayout))
+        .setImage(image.native)
+        .setSubresourceRange(vk::ImageSubresourceRange(
+            Aspect(range.aspectMask), range.baseMipLevel, range.mipLevelCount,
+            range.baseArrayLayer, range.layerCount));
+  }
+
   vk::DependencyInfo dependency;
-  dependency.setImageMemoryBarriers(barrier);
+  dependency.setMemoryBarriers(memory).setBufferMemoryBarriers(buffers)
+      .setImageMemoryBarriers(images);
   m_impl->command.pipelineBarrier2(dependency, d.dispatch);
-  // Mirror an explicitly supplied layout for the blocking ReadImage diagnostic.
-  d.images.at(desc.image).layout = static_cast<vk::ImageLayout>(desc.newLayout);
+
+  // Preserve the existing whole-image diagnostic state for readback.
+  // A partial barrier does not establish a layout for the whole image.
+  for (const auto& barrier : info.imageBarriers)
+  {
+    auto& image = d.images.at(barrier.image);
+    const auto& range = barrier.subresource;
+    if (range.baseMipLevel == 0 && range.mipLevelCount == image.desc.mipLevels &&
+        range.baseArrayLayer == 0 && range.layerCount == image.desc.arrayLayers &&
+        Aspect(range.aspectMask) == Aspect(image.desc.format))
+      image.layout = static_cast<vk::ImageLayout>(barrier.newLayout);
+  }
 }
+
 void VulkanCommandList::BeginRendering(const RenderPassDesc& desc)
 {
   auto& d = m_impl->device;
@@ -264,19 +310,19 @@ void VulkanCommandList::GenMipMaps(const GenMipMapsDesc& desc)
     return;
   ImageSubresourceRange range{ImageAspect::Color, 0, image.mipLevels, 0,
                               image.arrayLayers};
-  ImageBarrier({.image = desc.image,
+  PipelineBarrier({.imageBarriers = std::array{ImageBarrierDesc{.image = desc.image,
                 .oldLayout = desc.oldLayout,
                 .newLayout = ImageLayout::TransferDestination,
-                .subresource = range});
+                .subresource = range}}});
   auto width = image.width, height = image.height, depth = image.depth;
   for (unsigned mip = 1; mip < image.mipLevels; ++mip)
   {
     range.baseMipLevel = mip - 1;
     range.mipLevelCount = 1;
-    ImageBarrier({.image = desc.image,
+    PipelineBarrier({.imageBarriers = std::array{ImageBarrierDesc{.image = desc.image,
                   .oldLayout = ImageLayout::TransferDestination,
                   .newLayout = ImageLayout::TransferSource,
-                  .subresource = range});
+                  .subresource = range}}});
     const auto w = std::max(1u, width / 2), h = std::max(1u, height / 2),
                z = std::max(1u, depth / 2);
     BlitImage(desc.image, desc.image,
@@ -285,19 +331,20 @@ void VulkanCommandList::GenMipMaps(const GenMipMapsDesc& desc)
                {ImageAspect::Color, mip, 0, image.arrayLayers},
                {{{0, 0, 0}, {w, h, z}}}},
               ImageFilter::Linear);
-    ImageBarrier({.image = desc.image,
+    PipelineBarrier({.imageBarriers = std::array{ImageBarrierDesc{.image = desc.image,
                   .oldLayout = ImageLayout::TransferSource,
                   .newLayout = desc.newLayout,
-                  .subresource = range});
+                  .subresource = range}}});
     width = w;
     height = h;
     depth = z;
   }
   range.baseMipLevel = image.mipLevels - 1;
-  ImageBarrier({.image = desc.image,
+  PipelineBarrier({.imageBarriers = std::array{ImageBarrierDesc{.image = desc.image,
                 .oldLayout = ImageLayout::TransferDestination,
                 .newLayout = desc.newLayout,
-                .subresource = range});
+                .subresource = range}}});
+  m_impl->device.images.at(desc.image).layout = static_cast<vk::ImageLayout>(desc.newLayout);
 }
 void VulkanCommandList::BindTexture(uint32_t, ImageHandle)
 {

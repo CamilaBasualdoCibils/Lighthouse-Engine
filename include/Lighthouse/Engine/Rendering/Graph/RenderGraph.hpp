@@ -54,7 +54,11 @@ public:
   std::vector<std::function<void()>> retirements;
   std::vector<std::function<void()>> afterSubmit;
   std::vector<SemaphoreSubmitInfo> waits, signals;
-  std::unordered_map<ImageHandle,ImageLayout*> presentImages;
+  struct OutputImageState {
+    ImageLayout* current;
+    ImageLayout final;
+  };
+  std::unordered_map<ImageHandle, OutputImageState> outputImages;
 };
 
 // Resource-state policy belongs to the graph, not to a native command list.
@@ -63,7 +67,7 @@ inline void TransitionImage(IRenderCommandList& commands,ImageHandle image,
                             ImageSubresourceRange range={})
 {
   if(current==next) return;
-  commands.ImageBarrier({.image=image,.oldLayout=current,.newLayout=next,.subresource=range});
+  commands.PipelineBarrier({.imageBarriers = std::array{ImageBarrierDesc{.image=image,.oldLayout=current,.newLayout=next,.subresource=range}}});
   current=next;
 }
 inline void GraphImageAccess(void* context,ImageHandle image,ImageLayout& layout,
@@ -97,10 +101,10 @@ struct RenderGraphImage {
   void destroy(const Desc &desc, void *allocator) {
     IRenderGraphAllocator *alloc =
         static_cast<IRenderGraphAllocator *>(allocator);
+    // RenderGraph defers freeing the allocation until the submission retires.
+    // Keep its identity for side-effect-only readers, which FrameGraph can
+    // execute beyond its calculated last writer.
     alloc->FreeImage(viewHandle);
-    handle = {};
-    viewHandle = {};
-    subresource = {};
   }
   void preRead(const Desc& d,std::uint32_t,void* c) { GraphImageAccess(c,handle,layout,d.usage,subresource,false); }
   void preWrite(const Desc& d,std::uint32_t,void* c) { GraphImageAccess(c,handle,layout,d.usage,subresource,true); }
@@ -162,28 +166,39 @@ struct ImportedRenderGraphBuffer {
   void preWrite(const Desc &, std::uint32_t, void *) {}
 };
 class WindowView;
-struct ImportedWindowView {
-  struct Desc {};
-  ImportedWindowView() = default;
-  ImportedWindowView(WindowView *handle) : handle(handle) {}
+// Resolve the currently available image at execution time. A provider may
+// return an empty result on frames where its output has no acquired target.
+struct ImportedOutputImage {
+  struct Desc {
+    ImageLayout finalLayout{ImageLayout::Present};
+  };
+  using Acquire = std::function<std::optional<AcquiredSwapchainImage>()>;
+  ImportedOutputImage() = default;
+  explicit ImportedOutputImage(WindowView* window);
+  explicit ImportedOutputImage(Acquire acquire) : acquire(std::move(acquire)) {}
 
-  WindowView *handle{};
+  Acquire acquire;
+  std::function<void()> written;
   ImageHandle currentImage;
   ImageViewHandle currentImageView;
   mutable ImageLayout layout{ImageLayout::Undefined};
-  void create(const Desc & desc, void *context) { Resolve(desc, context); }
-  void destroy(const Desc &, void *context) {}
-  void preRead(const Desc &desc, uint32_t, void *context) {
+  void create(const Desc& desc, void* context) { Resolve(desc, context); }
+  void destroy(const Desc&, void*) {}
+  void preRead(const Desc& desc, uint32_t, void* context) { Resolve(desc, context); }
+  void preWrite(const Desc& desc, uint32_t, void* context) {
     Resolve(desc, context);
+    if (!currentImage)
+      return;
+    auto& execution = *static_cast<RenderGraphExecuteContext*>(context);
+    TransitionImage(*execution.commandList, currentImage, layout, ImageLayout::ColorAttachment);
+    if (written)
+      execution.afterSubmit.push_back(written);
   }
 
-  void preWrite(const Desc &desc, uint32_t, void *context) {
-    Resolve(desc, context);
-    TransitionImage(*static_cast<RenderGraphExecuteContext*>(context)->commandList,currentImage,layout,ImageLayout::ColorAttachment);
-  }
-
-  void Resolve(const Desc &desc, void *context);
+  void Resolve(const Desc&, void*);
 };
+using ImportedWindowView = ImportedOutputImage;
+
 /* struct ImportedRenderGraphBuffer {
     using Desc = GraphBufferDesc;
 
@@ -230,6 +245,7 @@ public:
   };
   // Scope only affects inspection metadata, never graph dependencies/execution.
   [[nodiscard]] InspectionScope HideFromInspector() { return InspectionScope(*this); }
+  [[nodiscard]] RenderGraphResource LatestVersion(RenderGraphResource) const;
   [[nodiscard]] InspectionData GetInspectionData(bool includeHidden = false) const;
 
   class Builder final {

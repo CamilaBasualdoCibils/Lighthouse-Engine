@@ -423,6 +423,15 @@ struct ImageDesc
   std::vector<std::span<const std::byte>> initialMips;
 };
 
+// The supplying graphics API and device determine the native handle type.
+// The caller keeps the native image alive until DestroyImportedImage returns
+// and retires queued work before releasing the import.
+struct ImportedImageDesc
+{
+  std::uintptr_t nativeImage{};
+  ImageDesc image;
+};
+
 struct ImageViewDesc
 {
   ImageHandle image;
@@ -449,6 +458,29 @@ struct ImageSubresourceLayers
   uint32_t layerCount{1};
 };
 
+// Logical queue indices as passed to IRenderDevice::GetQueue. Record a
+// release and an acquire with the same transfer on the respective queues,
+// and order their submissions with a semaphore. Only exclusive resources
+// need to transfer ownership.
+struct QueueOwnershipTransfer
+{
+  std::uint32_t sourceQueue{};
+  std::uint32_t destinationQueue{};
+};
+
+struct BufferMemoryBarrier
+{
+  BufferHandle buffer;
+  std::uint64_t offset{};
+  // A size of UINT64_MAX extends the range to the end of the buffer.
+  std::uint64_t size{UINT64_MAX};
+  Flags<PipelineStage> srcStageMask{};
+  Flags<PipelineAccess> srcAccessMask{};
+  Flags<PipelineStage> dstStageMask{};
+  Flags<PipelineAccess> dstAccessMask{};
+  std::optional<QueueOwnershipTransfer> ownership;
+};
+
 struct ImageBarrierDesc
 {
   ImageHandle image;
@@ -458,6 +490,22 @@ struct ImageBarrierDesc
   Flags<PipelineAccess> srcAccessMask{PipelineAccess::MemoryWrite};
   Flags<PipelineStage> dstStageMask{PipelineStage::AllCommands};
   Flags<PipelineAccess> dstAccessMask{PipelineAccess::MemoryRead,PipelineAccess::MemoryWrite};
+  std::optional<QueueOwnershipTransfer> ownership;
+};
+
+using PipelineStageFlags = Flags<PipelineStage>;
+using AccessFlags = Flags<PipelineAccess>;
+using MemoryBarrier = MemoryBarrierDesc;
+using ImageMemoryBarrier = ImageBarrierDesc;
+
+struct DependencyInfo
+{
+  std::span<const MemoryBarrier> memoryBarriers;
+  std::span<const BufferMemoryBarrier> bufferBarriers;
+  std::span<const ImageMemoryBarrier> imageBarriers;
+  // Request framebuffer-to-texture feedback ordering on APIs that need a
+  // separate texture barrier. The resource access must still be legal.
+  bool textureFeedback{};
 };
 
 // Generates every allocated mip after level zero, for all layers.
@@ -680,11 +728,14 @@ struct RenderQueueRequest
   SurfaceHandle presentSurface = {};
 };
 
+class IGraphicsDeviceInterop;
+
 struct RenderDeviceCreateInfo
 {
   std::string_view applicationName{"Lighthouse"};
   bool enableValidation{};
   std::vector<RenderQueueRequest> queues;
+  const IGraphicsDeviceInterop* graphicsInterop{};
 };
 
 // Borrowed handles for the currently acquired swapchain image. The swapchain

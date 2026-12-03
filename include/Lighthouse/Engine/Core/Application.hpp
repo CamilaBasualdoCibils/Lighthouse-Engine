@@ -26,6 +26,7 @@ public:
 #ifdef LIGHTHOUSE_IMGUI
     ToolBox& GetToolBox() { return GetRuntime().GetToolBox(); }
 #endif
+    XRSystem& GetXRSystem() { return GetRuntime().GetXRSystem(); }
     InputSystem& GetInputSystem() { return GetRuntime().GetInputSystem(); }
 
 protected:

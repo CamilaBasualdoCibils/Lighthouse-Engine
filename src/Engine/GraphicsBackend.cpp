@@ -164,6 +164,9 @@ BackendRegistry::Select(const GraphicsConfig& config,
           break;
         continue;
       }
+      if (deviceConfig && deviceConfig->graphicsInterop &&
+          !deviceConfig->graphicsInterop->SupportsGraphicsAPI(name))
+        throw std::runtime_error("Graphics backend is incompatible with the external graphics provider");
       std::string diagnostic;
       if (!candidate->Initialize(diagnostic))
       {

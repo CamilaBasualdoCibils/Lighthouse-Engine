@@ -107,6 +107,17 @@ RenderGraphResource RenderGraph::RecordWrite(std::size_t pass, RenderGraphResour
     *found = written;
     return written;
 }
+RenderGraphResource RenderGraph::LatestVersion(RenderGraphResource handle) const
+{
+  const auto original = std::ranges::find(m_resourceInfo, handle, &ResourceInfo::handle);
+  if (original == m_resourceInfo.end())
+    return kInvalidGraphResource;
+  for (auto resource = m_resourceInfo.rbegin(); resource != m_resourceInfo.rend(); ++resource)
+    if (resource->resource == original->resource)
+      return resource->handle;
+  return kInvalidGraphResource;
+}
+
 RenderGraph::InspectionData RenderGraph::GetInspectionData(bool includeHidden) const {
     InspectionData data;
     for (const auto& resource : m_resourceInfo)
@@ -174,12 +185,14 @@ void RenderGraph::Execute(RenderGraphComposer* renderer, IRenderGraphAllocator* 
   } deferred(*allocator);
   RenderGraphExecuteContext context(renderer, device);
   FenceHandle fence{};
+  bool submitted = false;
   try
   {
     context.commandList = device->CreateCommandList(0);
     context.commandList->Begin();
     m_graph->execute(&context, &deferred);
-    for(auto [image,layout]:context.presentImages) TransitionImage(*context.commandList,image,*layout,ImageLayout::Present);
+    for (auto [image, state] : context.outputImages)
+      TransitionImage(*context.commandList, image, *state.current, state.final);
     context.commandList->End();
     fence = device->CreateFence();
     const IRenderCommandList* commands = context.commandList.get();
@@ -187,6 +200,8 @@ void RenderGraph::Execute(RenderGraphComposer* renderer, IRenderGraphAllocator* 
         QueueSubmitInfo{.commandLists = {&commands, 1},
                         .waits = context.waits,
                         .signals = context.signals}, fence);
+    submitted = true;
+
     for (auto& afterSubmit : context.afterSubmit)
       afterSubmit();
     m_execution->pending.push_back(
@@ -196,7 +211,8 @@ void RenderGraph::Execute(RenderGraphComposer* renderer, IRenderGraphAllocator* 
   }
   catch (...)
   {
-    device->WaitIdle();
+    if (submitted)
+      device->WaitForFence(fence);
     if (fence)
       device->DestroyFence(fence);
     for (auto& release : context.retirements)
@@ -224,21 +240,35 @@ void RenderGraph::Clear()
   m_compiled = false;
 }
 
-void ImportedWindowView::Resolve(const Desc &desc, void *context) {
-  auto *ctx = static_cast<RenderGraphExecuteContext *>(context);
+ImportedOutputImage::ImportedOutputImage(WindowView* window)
+    : acquire([window] { return window->GetAcquiredImage(); })
+{
+}
 
+void ImportedOutputImage::Resolve(const Desc& desc, void* context)
+{
+  const auto acquired = acquire();
+  currentImage = acquired ? acquired->image : ImageHandle{};
+  currentImageView = acquired ? acquired->view : ImageViewHandle{};
+  if (!currentImage)
+    return;
 
-  auto acquired = handle->GetAcquiredImage();
-
-  currentImage = acquired->image;
-  currentImageView = acquired->view;
-  if(auto it=ctx->presentImages.find(currentImage);it!=ctx->presentImages.end()) layout=*it->second;
-  else {
-    layout=acquired->layout;
-    if(acquired->available) ctx->waits.push_back({acquired->available,0,PipelineStage::AllCommands});
-    if(acquired->finished) ctx->signals.push_back({acquired->finished,0,PipelineStage::AllCommands});
-    ctx->afterSubmit.push_back([window=handle] {window->MarkGraphSubmitted();});
+  auto& execution = *static_cast<RenderGraphExecuteContext*>(context);
+  if (const auto it = execution.outputImages.find(currentImage);
+      it != execution.outputImages.end())
+  {
+    if (it->second.final != desc.finalLayout)
+      throw std::logic_error("Conflicting final layouts for an output image");
+    layout = *it->second.current;
   }
-  ctx->presentImages[currentImage]=&layout;
+  else
+  {
+    layout = acquired->layout;
+    if (acquired->available)
+      execution.waits.push_back({acquired->available, 0, PipelineStage::AllCommands});
+    if (acquired->finished)
+      execution.signals.push_back({acquired->finished, 0, PipelineStage::AllCommands});
+  }
+  execution.outputImages[currentImage] = {&layout, desc.finalLayout};
 }
 } // namespace Lighthouse

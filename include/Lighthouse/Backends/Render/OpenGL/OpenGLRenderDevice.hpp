@@ -98,6 +98,11 @@ public:
   void DestroyPipelineLayout(PipelineLayoutHandle handle) override;
   void DestroySampler(SamplerHandle handle) override;
   RenderCapabilities GetCapabilities() const override;
+  std::optional<ImageViewDesc> GetImageViewDesc(ImageViewHandle) const override;
+  ImageHandle CreateImportedImage(const ImportedImageDesc&) override;
+  void DestroyImportedImage(ImageHandle) override;
+  void WithNativeGraphicsContext(const std::function<void()>&) override;
+  NativeGraphicsBinding GetNativeGraphicsBinding(std::uint32_t) const override;
   SurfaceHandle CreateSurface(Window&) override;
   void DestroySurface(SurfaceHandle) override;
   SwapchainHandle CreateSwapchain(SurfaceHandle surface,
@@ -109,8 +114,9 @@ public:
   void WaitIdle() override;
   ImageViewHandle AcquiredImageView(SwapchainHandle swapchain) const noexcept;
 #ifdef LIGHTHOUSE_IMGUI
-  void InitializeImGui(WindowManager& windows, WindowView* host = nullptr) override;
-  void RenderImGuiHost(WindowView& host) override;
+  void InitializeImGui(WindowManager& windows) override;
+  void InitializeImGuiTargets(ImageFormat, std::uint32_t) override;
+  void RecordImGuiDraw(IRenderCommandList&) override;
   void ShutdownImGui() noexcept override;
   void BeginImGuiFrame() override;
   void RenderImGuiViewports() override;

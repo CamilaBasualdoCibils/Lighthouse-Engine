@@ -1,5 +1,6 @@
 #define VMA_IMPLEMENTATION
 #include "VulkanDeviceState.hpp"
+#include <Lighthouse/Backends/Render/Vulkan/VulkanBackend.hpp>
 namespace Lighthouse
 {
 void VulkanRenderDevice::Impl::Init(
@@ -45,7 +46,14 @@ void VulkanRenderDevice::Impl::Init(
   instanceInfo.setPApplicationInfo(&app)
       .setPEnabledExtensionNames(extensions)
       .setPEnabledLayerNames(layers);
-  instance = vk::createInstance(instanceInfo, nullptr, dispatch);
+  const auto* interop = config.graphicsInterop;
+  const auto api = VulkanBackend::BackendName;
+  const auto loader = reinterpret_cast<void (*)()>(vkGetInstanceProcAddr);
+  Require(!interop || interop->SupportsGraphicsAPI(api), "Incompatible Vulkan interop provider");
+  instance = interop
+      ? vk::Instance(reinterpret_cast<VkInstance>(interop->CreateNativeInstance(
+            {api, &static_cast<const VkInstanceCreateInfo&>(instanceInfo), loader})))
+      : vk::createInstance(instanceInfo, nullptr, dispatch);
   dispatch.init(instance);
   for (auto [handle, window] : targets)
   {
@@ -76,7 +84,10 @@ void VulkanRenderDevice::Impl::Init(
               "Presentation queue request needs a backend-created surface");
   }
   std::string failures;
-  auto candidates = instance.enumeratePhysicalDevices(dispatch);
+  auto candidates = interop
+      ? std::vector<vk::PhysicalDevice>{reinterpret_cast<VkPhysicalDevice>(
+            interop->SelectNativeAdapter(api, reinterpret_cast<std::uintptr_t>(static_cast<VkInstance>(instance))))}
+      : instance.enumeratePhysicalDevices(dispatch);
   std::stable_sort(candidates.begin(), candidates.end(),
                    [&](auto a, auto b)
                    {
@@ -295,7 +306,11 @@ void VulkanRenderDevice::Impl::Init(
         .setPEnabledExtensionNames(enabled)
         .setPEnabledFeatures(&enabledBase)
         .setPNext(&enabled11);
-    device = physical.createDevice(create, nullptr, dispatch);
+    device = interop
+        ? vk::Device(reinterpret_cast<VkDevice>(interop->CreateNativeDevice(
+              {api, &static_cast<const VkDeviceCreateInfo&>(create), loader},
+              reinterpret_cast<std::uintptr_t>(static_cast<VkPhysicalDevice>(physical)))))
+        : physical.createDevice(create, nullptr, dispatch);
     dispatch.init(device);
     std::vector<std::uint32_t> used(families.size());
     for (std::uint32_t request = 0; request < config.queues.size(); ++request)
@@ -315,9 +330,9 @@ void VulkanRenderDevice::Impl::Init(
           caps |= RenderQueueCapability::Transfer;
         if (swapchainEnabled)
           caps |= RenderQueueCapability::Present;
+        const auto index = used[slot.family]++;
         queues.push_back(
-            {device.getQueue(slot.family, used[slot.family]++, dispatch),
-             slot.family, caps});
+            {device.getQueue(slot.family, index, dispatch), slot.family, index, caps});
       }
     auto primary = std::find_if(
         queues.begin(), queues.end(), [](const QueueEntry& q)
@@ -470,6 +485,18 @@ VulkanRenderDevice::VulkanRenderDevice(
         std::make_unique<Queue>(*this, q.native, q.family, q.capabilities));
 }
 VulkanRenderDevice::~VulkanRenderDevice() = default;
+
+NativeGraphicsBinding VulkanRenderDevice::GetNativeGraphicsBinding(std::uint32_t queueIndex) const
+{
+  const auto& queue = m_impl->queues.at(queueIndex);
+  Require(queue.capabilities.Contains(RenderQueueCapability::Graphics),
+          "Native graphics binding requires a graphics queue");
+  return {VulkanBackend::BackendName,
+          reinterpret_cast<std::uintptr_t>(static_cast<VkInstance>(m_impl->instance)),
+          reinterpret_cast<std::uintptr_t>(static_cast<VkPhysicalDevice>(m_impl->physical)),
+          reinterpret_cast<std::uintptr_t>(static_cast<VkDevice>(m_impl->device)),
+          queue.family, queue.index};
+}
 RenderCapabilities VulkanRenderDevice::GetCapabilities() const
 {
   return m_impl->capabilities;

@@ -117,9 +117,13 @@ void VulkanRenderDevice::Impl::MakeSwapImages(SwapchainHandle handle)
   if (swap.native)
     device.destroySwapchainKHR(swap.native, nullptr, dispatch);
   swap.native = replacement;
-  for (auto native : device.getSwapchainImagesKHR(swap.native, dispatch))
+  const auto nativeImages = device.getSwapchainImagesKHR(swap.native, dispatch);
+  swap.images.reserve(nativeImages.size());
+  swap.views.reserve(nativeImages.size());
+  swap.finished.reserve(nativeImages.size());
+  swap.finishedHandles.reserve(nativeImages.size());
+  for (auto native : nativeImages)
   {
-    auto image = Handle<ImageHandle>(nextImage);
     ImageDesc desc;
     desc.width = swap.extent.width;
     desc.height = swap.extent.height;
@@ -127,8 +131,7 @@ void VulkanRenderDevice::Impl::MakeSwapImages(SwapchainHandle handle)
     desc.usage = {ImageUsage::ColorAttachment, ImageUsage::TransferDestination};
     if (usage & vk::ImageUsageFlagBits::eTransferSrc)
       desc.usage |= ImageUsage::TransferSource;
-    images.emplace(
-        image, Image{native, {}, desc, vk::ImageLayout::eUndefined, handle});
+    const auto image = RegisterExternalImage(native, desc, handle);
     swap.images.push_back(image);
     vk::ImageViewCreateInfo info;
     info.setImage(native)

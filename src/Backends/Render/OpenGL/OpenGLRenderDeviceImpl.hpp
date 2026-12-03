@@ -132,12 +132,14 @@ struct OpenGLRenderDevice::Impl
     ImageType type{ImageType::Image2D};
     ImageFormat format{ImageFormat::RGBA8};
     Token lifetime;
+    bool imported{};
   };
   struct ImageViewResource
   {
     GLuint id{};
     ImageHandle image;
     Token lifetime;
+    ImageViewDesc desc;
   };
   struct Shader
   {
@@ -641,7 +643,6 @@ struct OpenGLRenderDevice::Impl
   struct ImGuiState
   {
     GLFWwindow* host{};
-    bool engineHost{};
     ContextSnapshot saved;
     bool frameActive{};
   };

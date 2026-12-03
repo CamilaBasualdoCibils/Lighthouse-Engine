@@ -321,23 +321,33 @@ TEST(OpenGLMemoryBarrierTests, HandlesEmptyExecutionAndHostScopes)
     desc.dstStageMask = PipelineStage::None;
     EXPECT_EQ(Detail::OpenGLMemoryBarrierBits(desc), 0u);
 }
-TEST(OpenGLMemoryBarrierTests, RecordsAnOwnedDescriptorAndRequiresRecording)
+TEST(OpenGLMemoryBarrierTests, BatchesConsumerDomainsAndRequiresRecording)
 {
     using namespace Lighthouse;
     OpenGLCommandList commands(1);
-    MemoryBarrierDesc desc{.srcStageMask = PipelineStage::ComputeShader,
+    const MemoryBarrierDesc memory{.srcStageMask = PipelineStage::ComputeShader,
         .srcAccessMask = PipelineAccess::ShaderStorageWrite,
         .dstStageMask = PipelineStage::FragmentShader,
         .dstAccessMask = PipelineAccess::ShaderStorageRead};
-    EXPECT_THROW(commands.MemoryBarrier(desc), std::logic_error);
+    const BufferMemoryBarrier buffer{.srcStageMask = PipelineStage::ComputeShader,
+        .srcAccessMask = PipelineAccess::ShaderStorageWrite,
+        .dstStageMask = PipelineStage::DrawIndirect,
+        .dstAccessMask = PipelineAccess::IndirectCommandRead};
+    const ImageMemoryBarrier image{.srcStageMask = PipelineStage::ColorAttachmentOutput,
+        .srcAccessMask = PipelineAccess::ColorAttachmentWrite,
+        .dstStageMask = PipelineStage::FragmentShader,
+        .dstAccessMask = PipelineAccess::ShaderSampledRead};
+    const DependencyInfo dependency{.memoryBarriers = std::span(&memory, 1),
+        .bufferBarriers = std::span(&buffer, 1), .imageBarriers = std::span(&image, 1),
+        .textureFeedback = true};
+    EXPECT_THROW(commands.PipelineBarrier(dependency), std::logic_error);
     commands.Begin();
-    commands.MemoryBarrier(desc);
-    desc.dstAccessMask = PipelineAccess::MemoryRead;
+    commands.PipelineBarrier(dependency);
     commands.End();
     ASSERT_EQ(commands.Commands().size(), 1u);
-    const auto& recorded = std::get<OpenGLCommandList::BarrierCommand>(commands.Commands()[0]).desc;
-    EXPECT_EQ(*recorded.srcStageMask, static_cast<std::uint64_t>(PipelineStage::ComputeShader));
-    EXPECT_EQ(*recorded.srcAccessMask, static_cast<std::uint64_t>(PipelineAccess::ShaderStorageWrite));
-    EXPECT_EQ(*recorded.dstStageMask, static_cast<std::uint64_t>(PipelineStage::FragmentShader));
-    EXPECT_EQ(*recorded.dstAccessMask, static_cast<std::uint64_t>(PipelineAccess::ShaderStorageRead));
+    const auto& recorded = std::get<OpenGLCommandList::BarrierCommand>(commands.Commands()[0]);
+    EXPECT_EQ(recorded.memoryBits, GL_SHADER_STORAGE_BARRIER_BIT |
+        GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL_ATOMIC_COUNTER_BARRIER_BIT |
+        GL_COMMAND_BARRIER_BIT | GL_TEXTURE_FETCH_BARRIER_BIT);
+    EXPECT_TRUE(recorded.textureFeedback);
 }

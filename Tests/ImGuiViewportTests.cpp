@@ -1,10 +1,13 @@
 #if defined(LIGHTHOUSE_IMGUI) && defined(__linux__)
 #include <Lighthouse/Engine/Rendering/ImGuiView.hpp>
+#include <Lighthouse/Engine/Rendering/ImGuiRenderTargetView.hpp>
+#include <Lighthouse/Engine/Rendering/ImGuiWindowInputProvider.hpp>
 #include <Lighthouse/Engine/Rendering/RenderGraphComposer.hpp>
 #include <Lighthouse/Backends/Render/OpenGL/OpenGLBackend.hpp>
 #include <Lighthouse/Backends/Render/Vulkan/VulkanBackend.hpp>
 #include <gtest/gtest.h>
 #include <imgui.h>
+#include <imgui_internal.h>
 #define GLFW_INCLUDE_NONE
 #define GLFW_EXPOSE_NATIVE_X11
 #include <GLFW/glfw3.h>
@@ -17,6 +20,64 @@ namespace
 class ImGuiViewportPixels : public testing::TestWithParam<bool>
 {
 };
+TEST(ImGuiWindowInputProviderTests, RoutesDesktopEventsAndMapsLogicalWindowRegion)
+{
+  if (!std::getenv("DISPLAY")) GTEST_SKIP() << "X11 display required";
+  WindowManager windows;
+  const auto window = windows.CreateWindow({.title = "ImGui input test", .visible = false});
+  auto* native = static_cast<GLFWwindow*>(windows.GetWindow(window)->NativeHandle());
+  ImGuiWindowInputProvider provider(windows, window);
+
+  // Dispatch through the actual registered window/backend callbacks, without
+  // depending on the window manager granting focus to a test window.
+  const auto focus = glfwSetWindowFocusCallback(native, nullptr);
+  ASSERT_NE(focus, nullptr);
+  glfwSetWindowFocusCallback(native, focus);
+  focus(native, GLFW_TRUE);
+
+  double x{}, y{};
+  glfwGetCursorPos(native, &x, &y);
+  provider.SetRegion(ImGuiWindowInputRegion{
+      {static_cast<float>(x) - 50.f, static_cast<float>(y) - 25.f}, {100.f, 50.f}});
+  const auto key = glfwSetKeyCallback(native, nullptr);
+  const auto text = glfwSetCharCallback(native, nullptr);
+  const auto button = glfwSetMouseButtonCallback(native, nullptr);
+  const auto scroll = glfwSetScrollCallback(native, nullptr);
+  ASSERT_TRUE(key && text && button && scroll);
+  glfwSetKeyCallback(native, key);
+  glfwSetCharCallback(native, text);
+  glfwSetMouseButtonCallback(native, button);
+  glfwSetScrollCallback(native, scroll);
+  key(native, GLFW_KEY_A, 0, GLFW_PRESS, 0);
+  text(native, 'a');
+  button(native, GLFW_MOUSE_BUTTON_LEFT, GLFW_PRESS, 0);
+  scroll(native, 0, 1);
+
+  const std::unique_ptr<ImGuiContext, decltype(&ImGui::DestroyContext)> gui(
+      ImGui::CreateContext(), ImGui::DestroyContext);
+  ImGuiInputContext input{ImGui::GetIO(), {200, 100}, 1.f / 60.f};
+  provider.Update(input);
+  const auto& events = gui->InputEventsQueue;
+  const auto has = [&](auto predicate)
+  {
+    return std::any_of(events.begin(), events.end(), predicate);
+  };
+  EXPECT_TRUE(has([](const ImGuiInputEvent& e)
+      { return e.Type == ImGuiInputEventType_MousePos && e.MousePos.PosX == 100 && e.MousePos.PosY == 50; }));
+  EXPECT_TRUE(has([](const ImGuiInputEvent& e)
+      { return e.Type == ImGuiInputEventType_MouseButton && e.MouseButton.Button == 0 && e.MouseButton.Down; }));
+  EXPECT_TRUE(has([](const ImGuiInputEvent& e)
+      { return e.Type == ImGuiInputEventType_MouseWheel && e.MouseWheel.WheelY == 1; }));
+  EXPECT_TRUE(has([](const ImGuiInputEvent& e)
+      { return e.Type == ImGuiInputEventType_Key && e.Key.Key == ImGuiKey_A && e.Key.Down; }));
+  EXPECT_TRUE(has([](const ImGuiInputEvent& e)
+      { return e.Type == ImGuiInputEventType_Text && e.Text.Char == 'a'; }));
+  focus(native, GLFW_FALSE);
+  provider.Update(input);
+  EXPECT_TRUE(has([](const ImGuiInputEvent& e)
+      { return e.Type == ImGuiInputEventType_Focus && !e.AppFocused.Focused; }));
+}
+
 TEST_P(ImGuiViewportPixels, SecondaryViewportContainsRenderedPixels)
 {
   if (!std::getenv("DISPLAY"))
@@ -118,7 +179,7 @@ TEST_P(ImGuiViewportPixels, SecondaryViewportContainsRenderedPixels)
   EXPECT_GT(colored, 3000u)
       << "ImGui platform window has no rendered magenta rectangle";
 }
-TEST_P(ImGuiViewportPixels, HostOverlaysSceneAndOnlyMergesIntoOptedInWindow)
+TEST_P(ImGuiViewportPixels, OffscreenImageRendersOnceAndSurvivesResizeWithNativeContext)
 {
   if (!std::getenv("DISPLAY")) GTEST_SKIP() << "X11 display required";
   WindowManager windows;
@@ -130,152 +191,65 @@ TEST_P(ImGuiViewportPixels, HostOverlaysSceneAndOnlyMergesIntoOptedInWindow)
   RenderGraphComposer composer(backend->CreateDevice({.queues = {{.capabilities =
       RenderQueueCapability::Graphics | RenderQueueCapability::Compute |
       RenderQueueCapability::Transfer, .minCount = 1}}}), &windows);
-  const auto root = composer.CreateWindowView({.title = "ImGui host",
-      .width = 480, .height = 360, .ImGuiHost = true});
-  const auto other = composer.CreateWindowView({.title = "Unregistered window",
-      .width = 200, .height = 160});
-  auto* host = composer.GetView<WindowView>(root);
-  auto* unrelated = composer.GetView<WindowView>(other);
-  auto* native = static_cast<GLFWwindow*>(host->GetWindow()->NativeHandle());
-  auto* otherNative = static_cast<GLFWwindow*>(unrelated->GetWindow()->NativeHandle());
-  glfwSetWindowPos(native, 40, 40);
-  glfwSetWindowPos(otherNative, 600, 40);
-  EXPECT_THROW(composer.CreateWindowView({.ImGuiHost = true}), std::logic_error);
-  auto* display = glfwGetX11Display();
-  const auto desktop = DefaultRootWindow(display);
-  XWindowAttributes desktopAttributes{};
-  ASSERT_TRUE(XGetWindowAttributes(display, desktop, &desktopAttributes));
-  struct RestoreRootEvents {
-    Display* display;
-    ::Window root;
-    long mask;
-    ~RestoreRootEvents() { XSelectInput(display, root, mask); }
-  } restoreRootEvents{display, desktop, desktopAttributes.your_event_mask};
-  XSelectInput(display, desktop, desktopAttributes.your_event_mask | SubstructureNotifyMask);
-
-  for (auto* view : {host, unrelated}) {
-    composer.AddLambdaTechnique([view](TechniqueBuildContext& context) {
-      struct Data { RenderGraphResource image; };
-      context.graph.AddPass<Data>("Scene clear",
-          [view](RenderGraph::Builder& builder, Data& data) {
-            data.image = builder.Write(view->GetAcquiredImageAsRGResource());
-          }, [view](const Data& data, FrameGraphPassResources& resources,
-                    RenderGraphExecutePassContext& execution) {
-            const auto& image = resources.get<ImportedWindowView>(data.image);
-            const auto size = view->GetWindow()->GetFramebufferSize();
-            execution.commandList->BeginRendering({.colorAttachment = image.currentImageView,
-                .clearColor = true, .clearColorValue = {0.f, 1.f, 0.f},
-                .width = size.width, .height = size.height});
-            execution.commandList->EndRendering();
+  ImGuiContext* nativeContext{};
+  ImGuiContext* targetContext{};
+  int draws = 0, inputUpdates = 0;
+  composer.CreateView<ImGuiView>([&] { nativeContext = ImGui::GetCurrentContext(); });
+  const auto offscreen = composer.CreateView<ImGuiRenderTargetView>(
+      ImGuiRenderTargetDesc{.resolution = {64, 64}}, [&]
+      {
+        ++draws;
+        targetContext = ImGui::GetCurrentContext();
+        ImGui::GetBackgroundDrawList()->AddRectFilled({4, 4}, {60, 60},
+                                                      IM_COL32(255, 0, 0, 255));
+      });
+  auto* view = composer.GetView<ImGuiRenderTargetView>(offscreen);
+  view->SetInputProvider([&](ImGuiInputContext& input)
+  {
+    ++inputUpdates;
+    EXPECT_EQ(&ImGui::GetIO(), &input.io);
+    EXPECT_EQ(input.resolution, view->GetResolution());
+  });
+  ImageHandle rendered;
+  composer.AddLambdaTechnique([&](TechniqueBuildContext& context)
+  {
+    struct Pass { RenderGraphResource image; };
+    for (int consumer = 0; consumer < 2; ++consumer)
+      context.graph.AddPass<Pass>("Read shared ImGui image",
+          [&](RenderGraph::Builder& builder, Pass& pass)
+          {
+            pass.image = builder.Read(view->GetRenderTarget());
+            builder.SetSideEffect();
+          },
+          [&](const Pass& pass, FrameGraphPassResources& resources,
+              RenderGraphExecutePassContext&)
+          {
+            rendered = resources.get<RenderGraphImage>(pass.image).handle;
           });
-    });
-  }
-  ImGuiContext* context{};
-  ImGuiViewport* merged{};
-  ImGuiViewport* detached{};
-  const auto ui = composer.CreateView<ImGuiView>([&] {
-    context = ImGui::GetCurrentContext();
-    ImGui::GetIO().IniFilename = nullptr;
-    const auto pos = ImGui::GetMainViewport()->Pos;
-    ImGui::SetNextWindowPos({pos.x + 20, pos.y + 30}, ImGuiCond_Always);
-    ImGui::SetNextWindowSize({240, 180}, ImGuiCond_Always);
-    ImGui::Begin("Merged panel", nullptr, ImGuiWindowFlags_NoSavedSettings);
-    auto p = ImGui::GetCursorScreenPos();
-    ImGui::GetWindowDrawList()->AddRectFilled({p.x + 10, p.y + 10},
-        {p.x + 110, p.y + 70}, IM_COL32(255, 0, 255, 255));
-    merged = ImGui::GetWindowViewport();
-    ImGui::End();
-    int x{}, y{};
-    glfwGetWindowPos(otherNative, &x, &y);
-    ImGui::SetNextWindowPos({float(x + 10), float(y + 10)}, ImGuiCond_Always);
-    ImGui::SetNextWindowSize({160, 120}, ImGuiCond_Always);
-    ImGui::Begin("Detached panel", nullptr, ImGuiWindowFlags_NoSavedSettings);
-    auto q = ImGui::GetCursorScreenPos();
-    ImGui::GetWindowDrawList()->AddRectFilled({q.x + 10, q.y + 10},
-        {q.x + 110, q.y + 70}, IM_COL32(255, 0, 255, 255));
-    detached = ImGui::GetWindowViewport();
-    ImGui::End();
   });
   composer.Compile();
-  auto drainRaiseRequests = [&] {
-    if (!detached || !detached->PlatformHandle) return 0;
-    struct Request { Atom type; ::Window window; } request{
-        XInternAtom(display, "_NET_RESTACK_WINDOW", False), glfwGetX11Window(static_cast<GLFWwindow*>(detached->PlatformHandle))};
-    XSync(display, False);
-    XEvent event{};
-    int count = 0;
-    while (XCheckIfEvent(display, &event,
-        [](Display*, XEvent* event, XPointer argument) -> Bool {
-          const auto& request = *reinterpret_cast<Request*>(argument);
-          return event->type == ClientMessage &&
-              event->xclient.message_type == request.type &&
-              event->xclient.window == request.window;
-        }, reinterpret_cast<XPointer>(&request))) ++count;
-    return count;
-  };
-  int raiseRequests = 0;
-  auto renderFrames = [&] {
-    for (int frame = 0; frame < 8; ++frame) {
-      windows.PollEvents(); composer.Render();
-      composer.GetRenderDevice()->WaitIdle();
-      raiseRequests += drainRaiseRequests();
-      glfwWaitEventsTimeout(.02);
-    }
-  };
-  renderFrames();
-  ASSERT_NE(context, nullptr);
-  ImGui::SetCurrentContext(context);
-  EXPECT_FALSE(ImGui::GetIO().ConfigViewportsNoAutoMerge);
-  EXPECT_EQ(ImGui::GetMainViewport()->PlatformHandle, native);
-  EXPECT_EQ(merged, ImGui::GetMainViewport());
-  ASSERT_NE(detached, nullptr);
-  EXPECT_NE(detached, ImGui::GetMainViewport());
-  EXPECT_NE(detached->PlatformHandle, otherNative);
-  EXPECT_TRUE(ImGui::GetIO().ConfigViewportsNoDefaultParent);
-  auto* detachedNative = static_cast<GLFWwindow*>(detached->PlatformHandle);
-  ::Window transientParent{};
-  EXPECT_FALSE(XGetTransientForHint(glfwGetX11Display(), glfwGetX11Window(detachedNative),
-                                    &transientParent));
-  EXPECT_EQ(glfwGetWindowAttrib(detachedNative, GLFW_FLOATING), GLFW_FALSE);
-  EXPECT_EQ(raiseRequests, 1) << "Detached panel must be raised on first show";
+  composer.Render();
+  auto pixels = composer.GetRenderDevice()->ReadImage(rendered);
+  ASSERT_EQ(pixels.size(), 64u * 64 * 4);
+  EXPECT_EQ(pixels[(32 * 64 + 32) * 4], std::byte{255});
+  EXPECT_EQ(pixels[(32 * 64 + 32) * 4 + 1], std::byte{0});
+  EXPECT_EQ(draws, 1);
+  EXPECT_EQ(inputUpdates, 1);
+  ASSERT_NE(nativeContext, nullptr);
+  ASSERT_NE(targetContext, nullptr);
+  EXPECT_NE(nativeContext, targetContext);
+  EXPECT_EQ(ImGui::GetCurrentContext(), nullptr);
 
-  ImGui::SetCurrentContext(nullptr);
-  auto checkPixels = [&](GLFWwindow* target, bool scene) {
-    int width{}, height{};
-    glfwGetFramebufferSize(target, &width, &height);
-    auto* display = glfwGetX11Display();
-    XSync(display, False);
-    auto* pixels = XGetImage(display, glfwGetX11Window(target), 0, 0,
-        width, height, AllPlanes, ZPixmap);
-    ASSERT_NE(pixels, nullptr);
-    unsigned magenta{}, green{};
-    for (int y = 0; y < height; ++y) for (int x = 0; x < width; ++x) {
-      const auto value = XGetPixel(pixels, x, y);
-      if ((value & pixels->red_mask) && !(value & pixels->green_mask) &&
-          (value & pixels->blue_mask)) ++magenta;
-      if (!(value & pixels->red_mask) && (value & pixels->green_mask) &&
-          !(value & pixels->blue_mask)) ++green;
-    }
-    XDestroyImage(pixels);
-    EXPECT_GT(magenta, 3000u) << "ImGui geometry missing";
-    if (scene) EXPECT_GT(green, 3000u) << "Overlay erased scene color";
-  };
-  checkPixels(native, true);
-  checkPixels(static_cast<GLFWwindow*>(detached->PlatformHandle), false);
-  raiseRequests = 0;
-  glfwSetWindowSize(native, 520, 400);
-  renderFrames();
-  EXPECT_EQ(raiseRequests, 0) << "Existing panels must not be repeatedly raised";
-  checkPixels(native, true);
-  EXPECT_EQ(host->GetWindow()->GetFramebufferSize().width, 520u);
-  EXPECT_EQ(host->GetWindow()->GetFramebufferSize().height, 400u);
-  composer.GetRenderGraph().Clear();
-  ASSERT_TRUE(composer.DestroyView(ui));
-  EXPECT_NE(windows.GetWindow(host->window), nullptr);
-  EXPECT_EQ(glfwGetWindowAttrib(native, GLFW_VISIBLE), GLFW_TRUE);
+  view->SetResolution({96, 64});
+  composer.Compile();
+  composer.Render();
+  pixels = composer.GetRenderDevice()->ReadImage(rendered);
+  EXPECT_EQ(pixels.size(), 96u * 64 * 4);
+  EXPECT_EQ(draws, 2);
+  EXPECT_EQ(inputUpdates, 2);
 }
 
-TEST_P(ImGuiViewportPixels, UiOnlyHostRemovalRestoresExternalOnlyMode)
+TEST_P(ImGuiViewportPixels, NativeViewportsSurviveEngineWindowRemoval)
 {
   if (!std::getenv("DISPLAY")) GTEST_SKIP() << "X11 display required";
   WindowManager windows;
@@ -287,8 +261,8 @@ TEST_P(ImGuiViewportPixels, UiOnlyHostRemovalRestoresExternalOnlyMode)
   RenderGraphComposer composer(backend->CreateDevice({.queues = {{.capabilities =
       RenderQueueCapability::Graphics | RenderQueueCapability::Compute |
       RenderQueueCapability::Transfer, .minCount = 1}}}), &windows);
-  const auto root = composer.CreateWindowView({.title = "UI-only host",
-      .width = 400, .height = 300, .ImGuiHost = true});
+  const auto root = composer.CreateWindowView({.title = "Independent engine window",
+      .width = 400, .height = 300});
   const auto window = composer.GetView<WindowView>(root)->window;
   // Preserve coverage of the user's existing descriptor constructor/demo flags.
   composer.CreateView<ImGuiView>(ImGuiViewDesc{.showImguiDemo = true, .showImplotDemo = true});

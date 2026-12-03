@@ -28,6 +28,13 @@ public:
   VulkanRenderDevice(const VulkanRenderDevice&) = delete;
   VulkanRenderDevice& operator=(const VulkanRenderDevice&) = delete;
 
+  // The caller owns the native image and keeps it alive until unregistered.
+  // Unregistering releases its Lighthouse views after the caller retires work.
+  std::optional<ImageViewDesc> GetImageViewDesc(ImageViewHandle) const override;
+  ImageHandle CreateImportedImage(const ImportedImageDesc&) override;
+  void DestroyImportedImage(ImageHandle image) override;
+  NativeGraphicsBinding GetNativeGraphicsBinding(std::uint32_t queueIndex) const override;
+
   std::vector<SwapchainFormat>
   EnumerateAvailableSwapchainFormats(Window&) override;
   std::optional<SwapchainInfo> GetSwapchainInfo(SwapchainHandle) const override;
@@ -94,8 +101,9 @@ public:
 
   void WaitIdle() override;
 #ifdef LIGHTHOUSE_IMGUI
-  void InitializeImGui(WindowManager& windows, WindowView* host = nullptr) override;
-  void RenderImGuiHost(WindowView& host) override;
+  void InitializeImGui(WindowManager& windows) override;
+  void InitializeImGuiTargets(ImageFormat, std::uint32_t) override;
+  void RecordImGuiDraw(IRenderCommandList&) override;
   void ShutdownImGui() noexcept override;
   void BeginImGuiFrame() override;
   void RenderImGuiViewports() override;

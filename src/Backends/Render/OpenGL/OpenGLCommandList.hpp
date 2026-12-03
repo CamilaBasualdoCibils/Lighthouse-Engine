@@ -6,6 +6,8 @@
 #include <variant>
 #include <vector>
 
+struct ImGuiContext;
+
 namespace Lighthouse {
 
 class OpenGLRenderDevice;
@@ -122,14 +124,11 @@ public:
     };
   struct BarrierCommand
   {
-    MemoryBarrierDesc desc;
+    std::uint32_t memoryBits;
+    bool textureFeedback;
     void Execute(OpenGLRenderDevice*) const;
   };
-  void MemoryBarrier(const MemoryBarrierDesc& desc) override
-  {
-    if (!Begun) throw std::logic_error("Begin command recording first");
-    m_commands.emplace_back(BarrierCommand{desc});
-  }
+  void PipelineBarrier(const DependencyInfo&) override;
   struct DebugCommand
   {
     std::string name;
@@ -148,13 +147,32 @@ public:
   {
     m_commands.emplace_back(DebugCommand{std::string(name), 2});
   }
+#ifdef LIGHTHOUSE_IMGUI
+    struct ImGuiDrawCommand
+    {
+      ImGuiContext* context;
+      void Execute(OpenGLRenderDevice*) const;
+    };
+
+    void RecordImGuiDraw(ImGuiContext* context)
+    {
+      if (!Begun || !m_rendering)
+        throw std::logic_error("ImGui draw requires an active OpenGL render pass");
+      m_commands.emplace_back(ImGuiDrawCommand{context});
+    }
+#endif
+
     using Command =
         std::variant<BarrierCommand, DebugCommand, StencilCommand, BeginRenderCommand, EndRenderCommand,
                      BindPipelineCommand, BindDescriptorSetCommand,
                      BindVertexBufferCommand, BindIndexBufferCommand,
                      BindTextureCommand, DrawCommand, DrawIndexedCommand,
                      MultiDrawCommand, DispatchCommand, CopyBufferCommand,
-                     BlitImageCommand, GenMipMapsCommand, DrawIndexCommand, StencilReferenceCommand>;
+                     BlitImageCommand, GenMipMapsCommand, DrawIndexCommand, StencilReferenceCommand
+#ifdef LIGHTHOUSE_IMGUI
+                     , ImGuiDrawCommand
+#endif
+                     >;
 
     const std::vector<Command>& Commands() const noexcept { return m_commands; }
     void BeginRendering(const RenderPassDesc& desc) override { m_rendering = true; m_commands.emplace_back(BeginRenderCommand{desc}); }
@@ -188,9 +206,6 @@ public:
     void SetStencilReference(std::uint32_t reference) override { m_commands.emplace_back(StencilReferenceCommand{reference}); }
     void SetDrawIndex(std::uint32_t index) override { m_commands.emplace_back(DrawIndexCommand{index}); }
     void Dispatch(std::uint32_t x, std::uint32_t y, std::uint32_t z) override { m_commands.emplace_back(DispatchCommand{x, y, z}); }
-  void ImageBarrier(const ImageBarrierDesc& desc) override {
-      MemoryBarrier({desc.srcStageMask,desc.srcAccessMask,desc.dstStageMask,desc.dstAccessMask});
-  }
   void GenMipMaps(const GenMipMapsDesc& desc) override {
       if (!Begun) throw std::logic_error("Begin command recording first");
       if (m_rendering) throw std::logic_error("Mipmap generation must be outside rendering");

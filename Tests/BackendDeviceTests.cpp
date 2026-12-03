@@ -70,7 +70,7 @@ void main(){vec2 p[3]=vec2[3](vec2(-1,-1),vec2(3,-1),vec2(-1,3));gl_Position=vec
     const auto image=device->CreateImage({.width=size,.height=size,.format=ImageFormat::RGBA8,
         .usage={ImageUsage::ColorAttachment,ImageUsage::TransferSource,ImageUsage::TransferDestination}});
     auto commands=device->CreateCommandList(0);commands->Begin();
-    commands->ImageBarrier({.image=image,.oldLayout=ImageLayout::Undefined,.newLayout=ImageLayout::ColorAttachment});
+    commands->PipelineBarrier({.imageBarriers = std::array{ImageBarrierDesc{.image=image,.oldLayout=ImageLayout::Undefined,.newLayout=ImageLayout::ColorAttachment}}});
     commands->End();SubmitAndWait(*device,*commands);
     return image;
   }
@@ -372,8 +372,8 @@ void main(){first=vec4(1,0,0,1);second=vec4(0,1,0,1);}
   }
   commands->Clear();
   commands->Begin();
-  commands->ImageBarrier({.image=depth,.oldLayout=ImageLayout::Undefined,.newLayout=ImageLayout::DepthStencilAttachment,
-      .subresource={{ImageAspect::Depth,ImageAspect::Stencil},0,1,0,1}});
+  commands->PipelineBarrier({.imageBarriers = std::array{ImageBarrierDesc{.image=depth,.oldLayout=ImageLayout::Undefined,.newLayout=ImageLayout::DepthStencilAttachment,
+      .subresource={{ImageAspect::Depth,ImageAspect::Stencil},0,1,0,1}}}});
   commands->BeginRendering({.depthAttachment = depthView,
                             .clearDepth = true,
                             .width = 64,
@@ -591,8 +591,8 @@ layout(location=0) out vec4 color;void main(){color=data.value;}
   commands->BindPipeline(computePipeline);
   commands->BindDescriptorSet(0, set);
   commands->Dispatch(1, 1, 1);
-  commands->MemoryBarrier({.srcStageMask=PipelineStage::ComputeShader,.srcAccessMask=PipelineAccess::ShaderStorageWrite,
-      .dstStageMask=PipelineStage::FragmentShader,.dstAccessMask=PipelineAccess::ShaderStorageRead});
+  commands->PipelineBarrier({.memoryBarriers = std::array{MemoryBarrierDesc{.srcStageMask=PipelineStage::ComputeShader,.srcAccessMask=PipelineAccess::ShaderStorageWrite,
+      .dstStageMask=PipelineStage::FragmentShader,.dstAccessMask=PipelineAccess::ShaderStorageRead}}});
   commands->End();
   SubmitAndWait(*device, *commands);
   auto image = Target();
@@ -611,7 +611,7 @@ layout(location=0) out vec4 color;void main(){color=data.value;}
   EXPECT_NEAR(std::to_integer<int>(pixels[(32 * 64 + 32) * 4]), 51, 2);
   EXPECT_NEAR(std::to_integer<int>(pixels[(32 * 64 + 32) * 4 + 1]), 204, 2);
 }
-TEST_P(HeadlessDeviceTests, ScopedBarrierMakesComputeWritesVisibleToGraphics)
+TEST_P(HeadlessDeviceTests, BatchedPipelineBarrierMakesComputeWritesVisibleToGraphics)
 {
   const auto compute = Shader(R"(#version 450
 layout(local_size_x=1) in;layout(set=0,binding=0,std430) buffer Result {vec4 value;} data;
@@ -643,17 +643,26 @@ layout(location=0) out vec4 color;void main(){color=data.value;}
   const std::array writes{
       DescriptorWrite{.resource = DescriptorBufferInfo{buffer}}};
   device->UpdateDescriptorSet(set, writes);
+  auto image = Target();
+  auto view = View(image);
   auto commands = device->CreateCommandList(0);
   commands->Begin();
   commands->BindPipeline(computePipeline);
   commands->BindDescriptorSet(0, set);
   commands->Dispatch(1, 1, 1);
-  commands->MemoryBarrier({.srcStageMask = PipelineStage::ComputeShader,
+  const BufferMemoryBarrier storage{.buffer = buffer, .offset = 0, .size = 16,
+      .srcStageMask = PipelineStage::ComputeShader,
       .srcAccessMask = PipelineAccess::ShaderStorageWrite,
       .dstStageMask = PipelineStage::FragmentShader,
-      .dstAccessMask = PipelineAccess::ShaderStorageRead});
-  auto image = Target();
-  auto view = View(image);
+      .dstAccessMask = PipelineAccess::ShaderStorageRead};
+  const ImageMemoryBarrier color{.image = image,
+      .oldLayout = ImageLayout::ColorAttachment, .newLayout = ImageLayout::ColorAttachment,
+      .srcStageMask = PipelineStage::ColorAttachmentOutput,
+      .srcAccessMask = PipelineAccess::ColorAttachmentWrite,
+      .dstStageMask = PipelineStage::ColorAttachmentOutput,
+      .dstAccessMask = PipelineAccess::ColorAttachmentWrite};
+  commands->PipelineBarrier({.bufferBarriers = std::span(&storage, 1),
+                             .imageBarriers = std::span(&color, 1)});
   commands->BeginRendering(
       {.colorAttachment = view, .clearColor = true, .width = 64, .height = 64});
   commands->BindPipeline(graphics);
@@ -713,8 +722,8 @@ void main(){color=texture(sourceImage,vec2(0.5));}
                           .srcOffsets = {{{0, 0, 0}, {64, 64, 1}}},
                           .dstSubresource = {ImageAspect::Color, 0, 0, 1},
                           .dstOffsets = {{{0, 0, 0}, {128, 128, 1}}}};
-  commands->ImageBarrier({.image=image,.oldLayout=ImageLayout::ColorAttachment,.newLayout=ImageLayout::TransferSource});
-  commands->ImageBarrier({.image=output,.oldLayout=ImageLayout::ColorAttachment,.newLayout=ImageLayout::TransferDestination});
+  commands->PipelineBarrier({.imageBarriers = std::array{ImageBarrierDesc{.image=image,.oldLayout=ImageLayout::ColorAttachment,.newLayout=ImageLayout::TransferSource}}});
+  commands->PipelineBarrier({.imageBarriers = std::array{ImageBarrierDesc{.image=output,.oldLayout=ImageLayout::ColorAttachment,.newLayout=ImageLayout::TransferDestination}}});
   commands->BlitImage(image, output, region, ImageFilter::Linear);
   commands->End();
   SubmitAndWait(*device, *commands);
@@ -738,7 +747,7 @@ TEST_P(HeadlessDeviceTests, HDRPresentationStorageBlitsPreserveColorChannels)
         device->CreateImageView({.image = source, .format = format});
     auto commands = device->CreateCommandList(0);
     commands->Begin();
-    commands->ImageBarrier({.image=source,.oldLayout=ImageLayout::Undefined,.newLayout=ImageLayout::ColorAttachment});
+    commands->PipelineBarrier({.imageBarriers = std::array{ImageBarrierDesc{.image=source,.oldLayout=ImageLayout::Undefined,.newLayout=ImageLayout::ColorAttachment}}});
     commands->BeginRendering({.colorAttachment = sourceView,
                               .clearColor = true,
                               .clearColorValue = {0.25f, 0.5f, 0.75f},
@@ -749,8 +758,8 @@ TEST_P(HeadlessDeviceTests, HDRPresentationStorageBlitsPreserveColorChannels)
                             .srcOffsets = {{{0, 0, 0}, {64, 64, 1}}},
                             .dstSubresource = {ImageAspect::Color, 0, 0, 1},
                             .dstOffsets = {{{0, 0, 0}, {64, 64, 1}}}};
-    commands->ImageBarrier({.image=source,.oldLayout=ImageLayout::ColorAttachment,.newLayout=ImageLayout::TransferSource});
-    commands->ImageBarrier({.image=destination,.oldLayout=ImageLayout::Undefined,.newLayout=ImageLayout::TransferDestination});
+    commands->PipelineBarrier({.imageBarriers = std::array{ImageBarrierDesc{.image=source,.oldLayout=ImageLayout::ColorAttachment,.newLayout=ImageLayout::TransferSource}}});
+    commands->PipelineBarrier({.imageBarriers = std::array{ImageBarrierDesc{.image=destination,.oldLayout=ImageLayout::Undefined,.newLayout=ImageLayout::TransferDestination}}});
     commands->BlitImage(source, destination, region, ImageFilter::Nearest);
     commands->End();
     SubmitAndWait(*device, *commands);
@@ -908,14 +917,14 @@ TEST_P(WindowDeviceTests, OrderedSwapchainFormatPreferences)
     const auto size = view->GetWindow()->GetFramebufferSize();
     auto commands = gpu->CreateCommandList(0);
     commands->Begin();
-    commands->ImageBarrier({.image=image.image,.oldLayout=image.layout,.newLayout=ImageLayout::ColorAttachment});
+    commands->PipelineBarrier({.imageBarriers = std::array{ImageBarrierDesc{.image=image.image,.oldLayout=image.layout,.newLayout=ImageLayout::ColorAttachment}}});
     commands->BeginRendering({.colorAttachment = image.view,
                               .clearColor = true,
                               .clearColorValue = {0.25f, 0.5f, 0.75f},
                               .width = size.width,
                               .height = size.height});
     commands->EndRendering();
-    commands->ImageBarrier({.image=image.image,.oldLayout=ImageLayout::ColorAttachment,.newLayout=ImageLayout::Present});
+    commands->PipelineBarrier({.imageBarriers = std::array{ImageBarrierDesc{.image=image.image,.oldLayout=ImageLayout::ColorAttachment,.newLayout=ImageLayout::Present}}});
     commands->End();
     SubmitAndPresent(*gpu,*commands,view->swapchain,image);
     glfwSetWindowSize(
@@ -934,12 +943,12 @@ TEST_P(WindowDeviceTests, OrderedSwapchainFormatPreferences)
 }
 
 #ifdef LIGHTHOUSE_IMGUI
-TEST_P(WindowDeviceTests, GraphOwnsPresentationWithHostedOverlay)
+TEST_P(WindowDeviceTests, GraphOwnsPresentationAlongsideNativeImGui)
 {
   if(!GetParam()) GTEST_SKIP()<<"Exercises Vulkan acquire/present synchronization";
   WindowManager windows;
   RenderGraphComposer renderer(std::move(device),&windows);
-  const auto handle=renderer.CreateWindowView({.title="Thin Vulkan graph regression",.width=64,.height=64,.visible=false,.ImGuiHost=true});
+  const auto handle=renderer.CreateWindowView({.title="Thin Vulkan graph regression",.width=64,.height=64,.visible=false});
   auto* window=renderer.GetView<WindowView>(handle);
   renderer.CreateView<ImGuiView>([] {ImGui::Begin("Overlay");ImGui::TextUnformatted("Explicit Vulkan synchronization");ImGui::End();});
   const auto scene=renderer.AddLambdaTechnique([window](TechniqueBuildContext& context) {
@@ -995,8 +1004,8 @@ TEST_P(WindowDeviceTests, MultipleSwapchainsResizeAndDestroy)
     commands->PushDebugGroup("Render both presentation surfaces");
     const auto leftSize = windows.GetWindow(a)->GetFramebufferSize();
     const auto rightSize = windows.GetWindow(b)->GetFramebufferSize();
-    commands->ImageBarrier({.image=left.image,.oldLayout=left.layout,.newLayout=ImageLayout::ColorAttachment});
-    commands->ImageBarrier({.image=right.image,.oldLayout=right.layout,.newLayout=ImageLayout::ColorAttachment});
+    commands->PipelineBarrier({.imageBarriers = std::array{ImageBarrierDesc{.image=left.image,.oldLayout=left.layout,.newLayout=ImageLayout::ColorAttachment}}});
+    commands->PipelineBarrier({.imageBarriers = std::array{ImageBarrierDesc{.image=right.image,.oldLayout=right.layout,.newLayout=ImageLayout::ColorAttachment}}});
     commands->BeginRendering({.colorAttachment = left.view,
                               .clearColor = true,
                               .clearColorValue = {1, 0, 0},
@@ -1010,8 +1019,8 @@ TEST_P(WindowDeviceTests, MultipleSwapchainsResizeAndDestroy)
                               .height = rightSize.height});
     commands->EndRendering();
     commands->PopDebugGroup();
-    commands->ImageBarrier({.image=left.image,.oldLayout=ImageLayout::ColorAttachment,.newLayout=ImageLayout::Present});
-    commands->ImageBarrier({.image=right.image,.oldLayout=ImageLayout::ColorAttachment,.newLayout=ImageLayout::Present});
+    commands->PipelineBarrier({.imageBarriers = std::array{ImageBarrierDesc{.image=left.image,.oldLayout=ImageLayout::ColorAttachment,.newLayout=ImageLayout::Present}}});
+    commands->PipelineBarrier({.imageBarriers = std::array{ImageBarrierDesc{.image=right.image,.oldLayout=ImageLayout::ColorAttachment,.newLayout=ImageLayout::Present}}});
     commands->End();
     SubmitPresentation(*device,*commands,{left,right});
     const auto leftPixels = device->ReadImage(left.image);
@@ -1309,8 +1318,8 @@ layout(location=0) out vec4 color;void main(){color=tint.color;}
   const auto viewA = View(colorA), viewB = View(colorB);
   auto command = device->CreateCommandList(0);
   command->Begin();
-  command->ImageBarrier({.image=depthA,.oldLayout=ImageLayout::Undefined,.newLayout=ImageLayout::DepthStencilAttachment,
-      .subresource={ImageAspect::Depth,0,1,0,1}});
+  command->PipelineBarrier({.imageBarriers = std::array{ImageBarrierDesc{.image=depthA,.oldLayout=ImageLayout::Undefined,.newLayout=ImageLayout::DepthStencilAttachment,
+      .subresource={ImageAspect::Depth,0,1,0,1}}}});
   command->BeginRendering({.colorAttachment = viewA,
                            .depthAttachment = depthViewA,
                            .clearColor = true,
@@ -1329,10 +1338,10 @@ layout(location=0) out vec4 color;void main(){color=tint.color;}
                           .srcOffsets = {{{0, 0, 0}, {64, 64, 1}}},
                           .dstSubresource = {ImageAspect::Depth, 0, 0, 1},
                           .dstOffsets = {{{0, 0, 0}, {64, 64, 1}}}};
-  command->ImageBarrier({.image=depthA,.oldLayout=ImageLayout::DepthStencilAttachment,.newLayout=ImageLayout::TransferSource,.subresource={ImageAspect::Depth,0,1,0,1}});
-  command->ImageBarrier({.image=depthB,.oldLayout=ImageLayout::Undefined,.newLayout=ImageLayout::TransferDestination,.subresource={ImageAspect::Depth,0,1,0,1}});
+  command->PipelineBarrier({.imageBarriers = std::array{ImageBarrierDesc{.image=depthA,.oldLayout=ImageLayout::DepthStencilAttachment,.newLayout=ImageLayout::TransferSource,.subresource={ImageAspect::Depth,0,1,0,1}}}});
+  command->PipelineBarrier({.imageBarriers = std::array{ImageBarrierDesc{.image=depthB,.oldLayout=ImageLayout::Undefined,.newLayout=ImageLayout::TransferDestination,.subresource={ImageAspect::Depth,0,1,0,1}}}});
   command->BlitImage(depthA, depthB, region, ImageFilter::Nearest);
-  command->ImageBarrier({.image=depthB,.oldLayout=ImageLayout::TransferDestination,.newLayout=ImageLayout::DepthStencilAttachment,.subresource={ImageAspect::Depth,0,1,0,1}});
+  command->PipelineBarrier({.imageBarriers = std::array{ImageBarrierDesc{.image=depthB,.oldLayout=ImageLayout::TransferDestination,.newLayout=ImageLayout::DepthStencilAttachment,.subresource={ImageAspect::Depth,0,1,0,1}}}});
   command->BeginRendering({.colorAttachment = viewB,
                            .depthAttachment = depthViewB,
                            .clearColor = true,
@@ -1579,14 +1588,14 @@ TEST_P(WindowDeviceTests, PresentationQueueRequestedBeforeDeviceCreation)
   const std::uint32_t renderIndex = created->GetQueue(1) ? 1 : 0;
   auto commands = created->CreateCommandList(renderIndex);
   commands->Begin();
-  commands->ImageBarrier({.image=image.image,.oldLayout=image.layout,.newLayout=ImageLayout::ColorAttachment});
+  commands->PipelineBarrier({.imageBarriers = std::array{ImageBarrierDesc{.image=image.image,.oldLayout=image.layout,.newLayout=ImageLayout::ColorAttachment}}});
   commands->BeginRendering({.colorAttachment = image.view,
                             .clearColor = true,
                             .clearColorValue = {0, 1, 0},
                             .width = 64,
                             .height = 64});
   commands->EndRendering();
-  commands->ImageBarrier({.image=image.image,.oldLayout=ImageLayout::ColorAttachment,.newLayout=ImageLayout::Present});
+  commands->PipelineBarrier({.imageBarriers = std::array{ImageBarrierDesc{.image=image.image,.oldLayout=ImageLayout::ColorAttachment,.newLayout=ImageLayout::Present}}});
   commands->End();
   const auto ready = created->CreateSemaphore();
   const auto fence = created->CreateFence();

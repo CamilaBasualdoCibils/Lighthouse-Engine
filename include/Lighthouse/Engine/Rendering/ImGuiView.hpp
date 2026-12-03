@@ -15,7 +15,6 @@ struct ImGuiViewDesc
 {
   bool showImguiDemo{false},showImplotDemo{false};
 };
-// Desktop UI, optionally hosted by the renderer's ImGuiHost WindowView.
 class ImGuiView final : public IOutputView
 {
 public:
@@ -26,8 +25,6 @@ public:
   // Borrowed objects must outlive the view and any compiled graph using it.
   void AddObject(ImguiGraphObject& object);
   ~ImGuiView() override;
-  // Renderer configures this at compilation, before graph execution.
-  void SetHost(WindowView* host);
   void BuildGraph(ViewBuildContext&) override {}
   void PostBuildGraph(ViewBuildContext& context) override;
   void Begin(RenderGraphComposer* renderer) override;
@@ -47,7 +44,6 @@ private:
   ImGuiContext* m_context{};
   ImPlotContext* m_plotContext{};
   IImGuiDevice* m_backend{};
-  WindowView* m_host{};
   const ImGuiViewDesc m_desc{};
 };
 } // namespace Lighthouse

@@ -25,19 +25,32 @@ bool EngineRuntime::Initialize(const Config& config,
     Shutdown();
     return false;
   }
+  try
+  {
+    m_xr.Initialize(config.xr, config.name);
+  }
+  catch (const std::exception& error)
+  {
+    spdlog::error("XR initialization failed: {}", error.what());
+    Shutdown();
+    return false;
+  }
   const RenderDeviceCreateInfo deviceConfig{
       .applicationName = config.name,
       .queues = {{.capabilities = RenderQueueCapability::Graphics |
                                   RenderQueueCapability::Compute |
                                   RenderQueueCapability::Transfer,
-                  .minCount = 1}}};
+                  .minCount = 1}},
+      .graphicsInterop = m_xr.GetBackend() ? m_xr.GetBackend()->GraphicsInterop() : nullptr};
   m_backend = backends.Select(config.graphics, &deviceConfig);
   for (const auto& attempt : m_backend.attempts){
     if (!attempt.selected)
       spdlog::warn("Graphics backend {}: {}", attempt.backend,
                    attempt.diagnostic);}
   if (!m_backend) {
-    if (config.graphics.backends.empty()) return true;
+    if (config.graphics.backends.empty() && !m_xr.GetBackend()) return true;
+    if (config.graphics.backends.empty())
+      spdlog::error("XR requires a configured graphics backend");
     Shutdown(); return false;
   }
   try
@@ -71,6 +84,7 @@ void EngineRuntime::Shutdown() noexcept
   if (m_backend.backend)
     m_backend.backend->Shutdown();
   m_backend.backend.reset();
+  m_xr.Shutdown();
   m_windows.Shutdown();
 }
 

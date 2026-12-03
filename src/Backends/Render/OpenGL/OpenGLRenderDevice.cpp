@@ -403,7 +403,8 @@ void OpenGLRenderDevice::Impl::CreateSwapchainImages(Swapchain& swapchain,
                          swapchain.width, swapchain.height);
       glGenTextures(1, &view);
       image.view = MakeHandle<ImageViewHandle>(nextView++, owner);
-      resources.views.emplace(image.view, ImageViewResource{view, image.image});
+      resources.views.emplace(image.view, ImageViewResource{
+          view, image.image, {}, {.image = image.image, .format = swapchain.info.imageFormat}});
       resources.images.at(image.image).lifetime =
           Keep([texture] { glDeleteTextures(1, &texture); });
       resources.views.at(image.view).lifetime =
@@ -815,6 +816,55 @@ ImageHandle OpenGLRenderDevice::CreateImage(const ImageDesc& desc)
           m_impl->Keep([texture] { glDeleteTextures(1, &texture); })});
   return handle;
 }
+void OpenGLRenderDevice::WithNativeGraphicsContext(const std::function<void()>& work)
+{
+  Impl::Scope scope(*m_impl);
+  work();
+}
+
+NativeGraphicsBinding OpenGLRenderDevice::GetNativeGraphicsBinding(std::uint32_t queue) const
+{
+  if (queue >= m_queues.size())
+    throw std::out_of_range("Queue index is unavailable");
+  Impl::Scope scope(*m_impl);
+  GLint major{}, minor{};
+  glGetIntegerv(GL_MAJOR_VERSION, &major);
+  glGetIntegerv(GL_MINOR_VERSION, &minor);
+  return {.api = "OpenGL",
+          .display = reinterpret_cast<std::uintptr_t>(m_impl->group->display),
+          .configuration = reinterpret_cast<std::uintptr_t>(m_impl->group->config),
+          .context = reinterpret_cast<std::uintptr_t>(m_impl->resourceContext),
+          .loader = reinterpret_cast<void (*)()>(eglGetProcAddress),
+          .apiMajor = static_cast<std::uint32_t>(major),
+          .apiMinor = static_cast<std::uint32_t>(minor)};
+}
+
+ImageHandle OpenGLRenderDevice::CreateImportedImage(const ImportedImageDesc& desc)
+{
+  const auto texture = static_cast<GLuint>(desc.nativeImage);
+  if (!texture || texture != desc.nativeImage || !desc.image.width ||
+      !desc.image.height || !desc.image.initialData.empty())
+    throw std::invalid_argument("Invalid external OpenGL texture");
+  Impl::Scope scope(*m_impl);
+  if (!glIsTexture(texture))
+    throw std::invalid_argument("External texture is not visible to this OpenGL device");
+  const auto handle = MakeHandle<ImageHandle>(m_impl->nextImage++, DeviceId());
+  m_impl->resources.images.emplace(handle, Impl::ImageResource{
+      texture, desc.image.usage, desc.image.type, desc.image.format, {}, true});
+  return handle;
+}
+
+void OpenGLRenderDevice::DestroyImportedImage(ImageHandle image)
+{
+  Impl::Scope scope(*m_impl);
+  const auto found = m_impl->resources.images.find(image);
+  if (found == m_impl->resources.images.end())
+    return;
+  if (!found->second.imported)
+    throw std::invalid_argument("Image is owned by Lighthouse");
+  DestroyImage(image);
+}
+
 std::vector<std::byte> OpenGLRenderDevice::ReadImage(ImageHandle handle)
 {
   std::vector<Impl::SyncPtr> producers;
@@ -838,15 +888,26 @@ std::vector<std::byte> OpenGLRenderDevice::ReadImage(ImageHandle handle)
                     static_cast<GLsizei>(bytes.size()), bytes.data());
   return bytes;
 }
+std::optional<ImageViewDesc> OpenGLRenderDevice::GetImageViewDesc(ImageViewHandle handle) const
+{
+  std::shared_lock lock(m_impl->metadata);
+  const auto found = m_impl->resources.views.find(handle);
+  if (found == m_impl->resources.views.end())
+    return std::nullopt;
+  return found->second.desc;
+}
+
 ImageViewHandle OpenGLRenderDevice::CreateImageView(const ImageViewDesc& desc)
 {
   Impl::Scope resourceScope(*m_impl);
   m_impl->ActivateContext();
-  const auto source = m_impl->resources.images.at(desc.image).id;
+  const auto& image = m_impl->resources.images.at(desc.image);
+  const auto format = desc.format == ImageFormat::Undefined ? image.format : desc.format;
+  const auto source = image.id;
   GLuint view{};
   glGenTextures(1, &view);
   glTextureView(view, ToGLImageType(desc.type), source,
-                ToGLImageFormat(desc.format), desc.baseMipLevel,
+                ToGLImageFormat(format), desc.baseMipLevel,
                 desc.mipLevelCount, desc.baseArrayLayer, desc.arrayLayerCount);
   const auto handle =
       MakeHandle<ImageViewHandle>(m_impl->nextView++, DeviceId());
@@ -854,7 +915,8 @@ ImageViewHandle OpenGLRenderDevice::CreateImageView(const ImageViewDesc& desc)
       handle,
       Impl::ImageViewResource{
           view, desc.image,
-          m_impl->Keep([view] { glDeleteTextures(1, &view); })});
+          m_impl->Keep([view] { glDeleteTextures(1, &view); }), desc});
+  m_impl->resources.views.at(handle).desc.format = format;
   return handle;
 }
 
@@ -1825,6 +1887,7 @@ void OpenGLRenderDevice::Queue::Submit(const QueueSubmitInfo& submission,
                                        FenceHandle fence)
 {
   std::vector<std::vector<OpenGLCommandList::Command>> commands;
+  bool usesImGui = false;
   for (const auto* list : submission.commandLists)
   {
     const auto* native = dynamic_cast<const OpenGLCommandList*>(list);
@@ -1832,12 +1895,21 @@ void OpenGLRenderDevice::Queue::Submit(const QueueSubmitInfo& submission,
       throw std::invalid_argument("Cross-device OpenGL command list");
     if (native->IsRecording())
       throw std::logic_error("End command recording before submission");
+#ifdef LIGHTHOUSE_IMGUI
+    usesImGui |= std::ranges::any_of(native->Commands(), [](const auto& command)
+        { return std::holds_alternative<OpenGLCommandList::ImGuiDrawCommand>(command); });
+#endif
     commands.push_back(native->Commands());
   }
+  // Dear ImGui draw data and the current context are borrowed on the calling
+  // thread. Wait for worker-side command issuance before returning to ImGui.
+  // GPU work is still tracked by this submission's ordinary sync objects.
+  auto issued = usesImGui ? std::make_shared<std::promise<void>>() : nullptr;
+  auto ready = issued ? issued->get_future() : std::future<void>{};
   auto snapshot = device.m_impl->Capture();
   std::vector<std::shared_ptr<Impl::Point>> waits, signals;
   std::shared_ptr<Impl::Point> completion;
-  std::lock_guard syncLock(device.m_impl->syncMutex);
+  std::unique_lock syncLock(device.m_impl->syncMutex);
   std::vector<std::shared_ptr<Impl::Semaphore>> consumed;
   struct Signal
   {
@@ -1913,7 +1985,7 @@ void OpenGLRenderDevice::Queue::Submit(const QueueSubmitInfo& submission,
   {
     worker.Post(
         [this, commands = std::move(commands), snapshot = std::move(snapshot),
-         waits, signals, completion]
+         waits, signals, completion, issued]
         {
           Impl::SyncPtr finished;
           std::exception_ptr error;
@@ -1977,6 +2049,8 @@ void OpenGLRenderDevice::Queue::Submit(const QueueSubmitInfo& submission,
             completion->Publish(finished, pendingFailure);
             pendingFailure = {};
           }
+          if (issued)
+            issued->set_value();
         });
   }
   catch (...)
@@ -1988,6 +2062,9 @@ void OpenGLRenderDevice::Queue::Submit(const QueueSubmitInfo& submission,
       completion->Publish({}, error);
     throw;
   }
+  syncLock.unlock();
+  if (issued)
+    ready.get();
 }
 
 void OpenGLRenderDevice::Queue::Present(
@@ -2160,15 +2237,9 @@ void ImGuiWindowHints()
 }
 } // namespace
 namespace {
-struct HostedViewportSurface {
-  std::shared_ptr<Detail::OpenGLDeviceGroup> group;
-  EGLSurface surface{EGL_NO_SURFACE};
-  ~HostedViewportSurface() {
-    if (surface != EGL_NO_SURFACE) eglDestroySurface(group->display, surface);
-  }
-};
+
 }
-void OpenGLRenderDevice::InitializeImGui(WindowManager& windows, WindowView* engineHost)
+void OpenGLRenderDevice::InitializeImGui(WindowManager& windows)
 {
   auto* context = ImGui::GetCurrentContext();
   if (m_impl->imgui.contains(context))
@@ -2182,20 +2253,14 @@ void OpenGLRenderDevice::InitializeImGui(WindowManager& windows, WindowView* eng
     // Initialize the engine's shared EGL context even for an ImGui-only
     // renderer. The ImGui GLFW contexts have their own shared resources.
     m_impl->group->Initialize(glfwGetX11Display());
-    if (engineHost) {
-      host = static_cast<GLFWwindow*>(engineHost->GetWindow()->NativeHandle());
-      m_impl->ActivateContext();
-    } else {
-      ImGuiWindowHints();
-      glfwWindowHint(GLFW_FOCUSED, GLFW_FALSE);
-      host = glfwCreateWindow(1280, 720, "Lighthouse ImGui host", nullptr, nullptr);
-      if (!host)
-        throw std::runtime_error("Failed to create the hidden ImGui OpenGL host");
-      glfwMakeContextCurrent(host);
-      glfwSwapInterval(0);
-    }
-    if (!(engineHost ? ImGui_ImplGlfw_InitForOther(host, true)
-                     : ImGui_ImplGlfw_InitForOpenGL(host, true)))
+    ImGuiWindowHints();
+    glfwWindowHint(GLFW_FOCUSED, GLFW_FALSE);
+    host = glfwCreateWindow(1280, 720, "Lighthouse ImGui host", nullptr, nullptr);
+    if (!host)
+      throw std::runtime_error("Failed to create the hidden ImGui OpenGL host");
+    glfwMakeContextCurrent(host);
+    glfwSwapInterval(0);
+    if (!ImGui_ImplGlfw_InitForOpenGL(host, true))
       throw std::runtime_error("Failed to initialize ImGui GLFW viewports");
     platformInitialized = true;
     if (!(ImGui::GetIO().BackendFlags & ImGuiBackendFlags_PlatformHasViewports))
@@ -2204,48 +2269,7 @@ void OpenGLRenderDevice::InitializeImGui(WindowManager& windows, WindowView* eng
     if (!ImGui_ImplOpenGL3_Init("#version 450 core"))
       throw std::runtime_error("Failed to initialize ImGui OpenGL viewports");
     rendererInitialized = true;
-    if (engineHost) {
-      // Engine windows have no GLFW GL context. Detached windows use EGL
-      // surfaces in the engine share group as well, so fonts/textures work in
-      // both the host overlay and detached panels.
-      auto& platform = ImGui::GetPlatformIO();
-      platform.Platform_RenderWindow = nullptr;
-      platform.Platform_SwapBuffers = nullptr;
-      platform.Renderer_CreateWindow = nullptr;
-      platform.Renderer_DestroyWindow = [](ImGuiViewport* viewport) {
-        auto* surface = static_cast<HostedViewportSurface*>(viewport->RendererUserData);
-        delete surface;
-        viewport->RendererUserData = nullptr;
-      };
-      platform.Renderer_RenderWindow = [](ImGuiViewport* viewport, void* argument) {
-        auto& device = *static_cast<Impl*>(argument);
-        Impl::Scope scope(device);
-        auto* surface = static_cast<HostedViewportSurface*>(viewport->RendererUserData);
-        if (!surface) {
-          auto created = std::make_unique<HostedViewportSurface>();
-          created->group = device.group;
-          auto* native = static_cast<GLFWwindow*>(viewport->PlatformHandle);
-          created->surface = device.group->CreateWindowSurface(
-              reinterpret_cast<void*>(glfwGetX11Window(native)));
-          surface = created.release();
-          viewport->RendererUserData = surface;
-        }
-        if (!eglMakeCurrent(device.group->display, surface->surface,
-                            surface->surface, device.resourceContext))
-          throw std::runtime_error("Cannot bind detached ImGui EGL surface");
-        glBindFramebuffer(GL_FRAMEBUFFER, 0);
-        if (!(viewport->Flags & ImGuiViewportFlags_NoRendererClear)) {
-          glDisable(GL_SCISSOR_TEST);
-          glClearColor(0, 0, 0, 1);
-          glClear(GL_COLOR_BUFFER_BIT);
-        }
-        ImGui_ImplOpenGL3_RenderDrawData(viewport->DrawData);
-        if (!eglSwapBuffers(device.group->display, surface->surface))
-          throw std::runtime_error("Cannot present detached ImGui EGL surface");
-      };
-      platform.Renderer_SwapBuffers = nullptr;
-    }
-    m_impl->imgui.emplace(context, Impl::ImGuiState{.host = host, .engineHost = engineHost != nullptr});
+    m_impl->imgui.emplace(context, Impl::ImGuiState{.host = host});
   }
   catch (...)
   {
@@ -2253,7 +2277,7 @@ void OpenGLRenderDevice::InitializeImGui(WindowManager& windows, WindowView* eng
       ImGui_ImplOpenGL3_Shutdown();
     if (platformInitialized)
       ImGui_ImplGlfw_Shutdown();
-    if (host && !engineHost)
+    if (host)
     {
       glfwMakeContextCurrent(nullptr);
       glfwDestroyWindow(host);
@@ -2273,20 +2297,22 @@ void OpenGLRenderDevice::ShutdownImGui() noexcept
   EndImGuiFrame();
   auto saved = Impl::ContextSnapshot::Capture();
   const auto host = found->second.host;
-  if (saved.glfw == host)
+  if (host && saved.glfw == host)
     saved = {};
-  const bool engineHost = found->second.engineHost;
   std::unique_ptr<Impl::Scope> scope;
-  if (engineHost) scope = std::make_unique<Impl::Scope>(*m_impl);
+  if (!host) scope = std::make_unique<Impl::Scope>(*m_impl);
   else glfwMakeContextCurrent(host);
-  ImGui::DestroyPlatformWindows();
-  Detail::RemoveImGuiGlfwCallbacks(ImGui::GetCurrentContext());
-  if (engineHost) m_impl->ActivateContext();
+  if (host)
+  {
+    ImGui::DestroyPlatformWindows();
+    Detail::RemoveImGuiGlfwCallbacks(ImGui::GetCurrentContext());
+  }
+  if (!host) m_impl->ActivateContext();
   else glfwMakeContextCurrent(host);
   ImGui_ImplOpenGL3_Shutdown();
-  ImGui_ImplGlfw_Shutdown();
+  if (host) ImGui_ImplGlfw_Shutdown();
   scope.reset();
-  if (!engineHost) {
+  if (host) {
     glfwMakeContextCurrent(nullptr);
     glfwDestroyWindow(host);
   }
@@ -2303,10 +2329,10 @@ void OpenGLRenderDevice::BeginImGuiFrame()
   try
   {
     std::unique_ptr<Impl::Scope> scope;
-    if (state.engineHost) scope = std::make_unique<Impl::Scope>(*m_impl);
+    if (!state.host) scope = std::make_unique<Impl::Scope>(*m_impl);
     else glfwMakeContextCurrent(state.host);
     ImGui_ImplOpenGL3_NewFrame();
-    ImGui_ImplGlfw_NewFrame();
+    if (state.host) ImGui_ImplGlfw_NewFrame();
   }
   catch (...)
   {
@@ -2314,46 +2340,43 @@ void OpenGLRenderDevice::BeginImGuiFrame()
     throw;
   }
 }
-void OpenGLRenderDevice::RenderImGuiHost(WindowView& host)
+void OpenGLRenderDevice::InitializeImGuiTargets(ImageFormat, std::uint32_t)
 {
-  // Scene submissions run on queue contexts. Retire them before loading their
-  // color into the UI pass; Scope publishes the resulting writes to Present.
-  WaitIdle();
-  auto target = m_impl->ShareSwapchain(host.swapchain);
-  if (!target) throw std::logic_error("ImGui host swapchain is invalid");
   Impl::Scope scope(*m_impl);
-  std::lock_guard lock(target->mutex);
-  if (!target->acquired) throw std::logic_error("ImGui host image is not acquired");
-  const auto& image = target->images.at(target->imageIndex);
-  GLuint framebuffer{};
-  GLint previous{};
-  glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &previous);
-  glCreateFramebuffers(1, &framebuffer);
-  struct RestoreFramebuffer {
-    GLuint framebuffer;
-    GLint previous;
-    ~RestoreFramebuffer() {
-      glBindFramebuffer(GL_DRAW_FRAMEBUFFER, previous);
-      glDeleteFramebuffers(1, &framebuffer);
-    }
-  } restore{framebuffer, previous};
-  glNamedFramebufferTexture(framebuffer, GL_COLOR_ATTACHMENT0,
-                            m_impl->resources.views.at(image.view).id, 0);
-  glBindFramebuffer(GL_DRAW_FRAMEBUFFER, framebuffer);
-  // An ImGui-only host has no scene contents to preserve.
-  if (!target->frameReady) {
-    glDisable(GL_SCISSOR_TEST);
-    glClearColor(0, 0, 0, 1);
-    glClear(GL_COLOR_BUFFER_BIT);
+  if (!ImGui_ImplOpenGL3_Init("#version 450 core"))
+    throw std::runtime_error("Failed to initialize ImGui OpenGL renderer");
+  try
+  {
+    m_impl->imgui.emplace(ImGui::GetCurrentContext(), Impl::ImGuiState{});
   }
-  ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
-  target->frameReady = true;
+  catch (...)
+  {
+    ImGui_ImplOpenGL3_Shutdown();
+    throw;
+  }
 }
+void OpenGLRenderDevice::RecordImGuiDraw(IRenderCommandList& commands)
+{
+  auto* native = dynamic_cast<OpenGLCommandList*>(&commands);
+  if (!native || native->Owner() != DeviceId())
+    throw std::invalid_argument("ImGui requires a command list belonging to this OpenGL device");
+  native->RecordImGuiDraw(ImGui::GetCurrentContext());
+}
+
+void OpenGLCommandList::ImGuiDrawCommand::Execute(OpenGLRenderDevice*) const
+{
+  struct RestoreContext
+  {
+    ImGuiContext* current = ImGui::GetCurrentContext();
+    ~RestoreContext() { ImGui::SetCurrentContext(current); }
+  } restore;
+  ImGui::SetCurrentContext(context);
+  ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+}
+
 void OpenGLRenderDevice::RenderImGuiViewports()
 {
-  const bool engineHost = m_impl->imgui.at(ImGui::GetCurrentContext()).engineHost;
   ImGuiWindowHints();
-  if (engineHost) glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
   try {
     ImGui::UpdatePlatformWindows();
     Detail::RouteImGuiGlfwCallbacks();

@@ -53,7 +53,6 @@ void WindowView::Begin(RenderGraphComposer* renderer)
   const auto acquire =
       renderer->GetRenderDevice()->AcquireSwapchainImage(swapchain);
   m_acquiredImage = acquire;
-  m_graphSubmitted=false;
   m_swapchainInfo =
       renderer->GetRenderDevice()->GetSwapchainInfo(swapchain).value_or(
           m_swapchainInfo);
@@ -67,10 +66,19 @@ void WindowView::End(RenderGraphComposer* renderer)
 
 void ExportView::BuildGraph(ViewBuildContext& ctx)
 {
-  if (!imageView)
+  const auto view = ctx.device.GetImageViewDesc(imageView);
+  if (!view)
     throw std::logic_error("Export view targets an invalid external image");
+  const auto aspect = description.usage.Contains(ImageUsage::DepthStencilAttachment)
+      ? Flags<ImageAspect>{ImageAspect::Depth, ImageAspect::Stencil}
+      : description.usage.Contains(ImageUsage::DepthAttachment)
+            ? Flags<ImageAspect>{ImageAspect::Depth} : Flags<ImageAspect>{ImageAspect::Color};
   m_exportImage = ctx.graph.Import<ImportedRenderGraphImage>(
-      "export image", description, {imageView});
+      "export image", description,
+      {imageView, view->image,
+       {aspect, view->baseMipLevel, view->mipLevelCount,
+        view->baseArrayLayer, view->arrayLayerCount},
+       ctx.device.GetImageLayout(view->image)});
 }
 
 void RenderTextureView::BuildGraph(ViewBuildContext& ctx) {}

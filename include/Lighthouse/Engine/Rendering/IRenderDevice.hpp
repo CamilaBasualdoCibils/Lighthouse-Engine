@@ -1,7 +1,9 @@
 #pragma once
+#include <Lighthouse/Engine/Rendering/GraphicsInterop.hpp>
 
 #include <Lighthouse/Engine/Rendering/IRenderQueue.hpp>
 #include <atomic>
+#include <functional>
 #include <memory>
 #include <optional>
 
@@ -64,6 +66,25 @@ public:
   }
   // Last layout declared by initialization or an explicit image barrier.
   // This is metadata, not a driver query or an implicit transition.
+  virtual ImageHandle CreateImportedImage(const ImportedImageDesc&)
+  {
+    throw std::logic_error("External image import is unsupported by this render device");
+  }
+  virtual void DestroyImportedImage(ImageHandle)
+  {
+    throw std::logic_error("External image import is unsupported by this render device");
+  }
+  // Execute interop on the calling thread with the device context current,
+  // when the graphics API requires a current context.
+  virtual void WithNativeGraphicsContext(const std::function<void()>& work)
+  {
+    work();
+  }
+  virtual NativeGraphicsBinding GetNativeGraphicsBinding(std::uint32_t) const
+  {
+    return {};
+  }
+  virtual std::optional<ImageViewDesc> GetImageViewDesc(ImageViewHandle) const { return std::nullopt; }
   virtual ImageLayout GetImageLayout(ImageHandle) const { return ImageLayout::Undefined; }
   virtual ImageViewHandle CreateImageView(const ImageViewDesc& description) = 0;
   virtual BufferHandle CreateBuffer(const BufferDesc& description) = 0;

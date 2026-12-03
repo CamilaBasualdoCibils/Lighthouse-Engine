@@ -62,6 +62,7 @@ struct VulkanRenderDevice::Impl
   {
     vk::Queue native;
     std::uint32_t family;
+    std::uint32_t index;
     Flags<RenderQueueCapability> capabilities;
   };
   std::vector<QueueEntry> queues;
@@ -171,9 +172,9 @@ struct VulkanRenderDevice::Impl
   struct Gui
   {
     GLFWwindow* host{};
-    bool engineHost{};
   };
   std::unordered_map<ImGuiContext*, Gui> gui;
+  void InitializeImGuiRenderer(vk::Format format, std::uint32_t imageCount);
 #endif
   template <class H> H Handle(unsigned& counter)
   {
@@ -265,20 +266,14 @@ struct VulkanRenderDevice::Impl
     dependency.setImageMemoryBarriers(barrier);
     cmd.pipelineBarrier2(dependency, dispatch);
   }
+  ImageHandle RegisterExternalImage(vk::Image image, const ImageDesc& desc,
+                                    SwapchainHandle swap = {});
+  void UnregisterExternalImage(ImageHandle image);
   void MakeSwapImages(SwapchainHandle handle);
   void DropSwapImages(Swap& swap)
   {
-    for (auto h : swap.views)
-    {
-      auto it = views.find(h);
-      if (it != views.end())
-      {
-        device.destroyImageView(it->second.native, nullptr, dispatch);
-        views.erase(it);
-      }
-    }
-    for (auto h : swap.images)
-      images.erase(h);
+    for (auto image : swap.images)
+      UnregisterExternalImage(image);
     for (auto semaphore : swap.finished)
       device.destroySemaphore(semaphore, nullptr, dispatch);
     for (auto handle : swap.finishedHandles)

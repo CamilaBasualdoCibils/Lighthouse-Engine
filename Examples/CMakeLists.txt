@@ -1,9 +1,14 @@
-add_executable(LighthouseWindowSceneExample
-    WindowScene/main.cpp
-)
-target_link_libraries(LighthouseWindowSceneExample PRIVATE
-    Lighthouse::GLFWInputBackend
-    Lighthouse::Engine
-    Lighthouse::OpenGLBackend
-    Lighthouse::VulkanBackend
-)
+if(TARGET Lighthouse::OpenGLBackend OR TARGET Lighthouse::VulkanBackend)
+    add_executable(LighthouseWindowSceneExample WindowScene/main.cpp)
+    target_link_libraries(LighthouseWindowSceneExample PRIVATE Lighthouse::GLFWInputBackend Lighthouse::Engine)
+    foreach(backend IN ITEMS OpenGL Vulkan)
+        if(TARGET Lighthouse::${backend}Backend)
+            target_link_libraries(LighthouseWindowSceneExample PRIVATE Lighthouse::${backend}Backend)
+            target_compile_definitions(LighthouseWindowSceneExample PRIVATE LIGHTHOUSE_EXAMPLE_${backend}=1)
+        endif()
+    endforeach()
+endif()
+
+if(TARGET Lighthouse::OpenXRBackend AND LIGHTHOUSE_IMGUI)
+    add_subdirectory(XR/XRBase)
+endif()

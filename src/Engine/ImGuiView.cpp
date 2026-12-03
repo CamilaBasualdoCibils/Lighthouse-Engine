@@ -87,39 +87,17 @@ void ImGuiView::PostBuildGraph(ViewBuildContext& context)
                    .completion;
   for (const auto& object : m_objects)
     completion = object->BuildGraph(imgui, completion);
-  RenderGraphResource hostImage = kInvalidGraphResource;
-  if (m_host) {
-    const auto original = m_host->GetAcquiredImageAsRGResource();
-    const auto inspection=context.graph.GetInspectionData(true);
-    auto root=original;
-    for(const auto& resource:inspection.resources)
-      if(resource.handle==original) root=resource.resource;
-    for(const auto& resource:inspection.resources)
-      if(resource.resource==root) hostImage=resource.handle;
-  }
   imgui.AddPass(
       "ImGui Render",
-      [completion, hostImage](RenderGraph::Builder& builder, FrameGraph::NoData&)
+      [completion](RenderGraph::Builder& builder, FrameGraph::NoData&)
       {
         builder.Read(completion);
-        if (hostImage != kInvalidGraphResource) (void)builder.Write(hostImage);
         builder.SetSideEffect();
       },
       [this](const FrameGraph::NoData&, FrameGraphPassResources&,
-             RenderGraphExecutePassContext& execution) {
-        // Hosted overlays must wait for the composer's scene submission.
-        // External-only views finish now, before another UI context starts.
-        if (m_host) execution.afterSubmit = [this] { RenderFrame(); };
-        else RenderFrame();
-      });
+             RenderGraphExecutePassContext&) { RenderFrame(); });
 }
 ImGuiView::~ImGuiView() { Shutdown(); }
-void ImGuiView::SetHost(WindowView* host)
-{
-  if (host == m_host) return;
-  Shutdown();
-  m_host = host;
-}
 void ImGuiView::Shutdown()
 {
   AbortFrame();
@@ -157,14 +135,12 @@ void ImGuiView::Begin(RenderGraphComposer* renderer)
   ImGui::SetCurrentContext(context);
   auto* plot = ImPlot::CreateContext();
   auto& io = ImGui::GetIO();
-  io.ConfigFlags |=
-      ImGuiConfigFlags_DockingEnable | ImGuiConfigFlags_ViewportsEnable;
-  io.ConfigViewportsNoAutoMerge = !m_host;
+  io.ConfigFlags |= ImGuiConfigFlags_DockingEnable | ImGuiConfigFlags_ViewportsEnable;
+  io.ConfigViewportsNoAutoMerge = true;
   io.ConfigViewportsNoDecoration = true;
   try
   {
-    backend->InitializeImGui(*windows, m_host);
-    if (m_host) Detail::EnableImGuiGlfwViewportRaiseOnShow();
+    backend->InitializeImGui(*windows);
   }
   catch (...)
   {
@@ -226,7 +202,6 @@ void ImGuiView::RenderFrame()
   {
     ImGui::EndFrame();
     ImGui::Render();
-    if (m_host) m_backend->RenderImGuiHost(*m_host);
     m_backend->RenderImGuiViewports();
   }
   catch (...)

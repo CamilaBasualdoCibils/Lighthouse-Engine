@@ -34,14 +34,8 @@ public:
   }
   virtual void Begin() = 0;
   virtual void End() = 0;
-  virtual void MemoryBarrier(const MemoryBarrierDesc&)
-  {
-    throw std::logic_error("Memory barriers unsupported by this backend");
-  }
-  virtual void ImageBarrier(const ImageBarrierDesc&)
-  {
-    throw std::logic_error("Image barriers unsupported by this backend");
-  }
+  // The command list consumes the spans during this call.
+  virtual void PipelineBarrier(const DependencyInfo& dependency) = 0;
   virtual void BeginRendering(const RenderPassDesc& description) = 0;
   virtual void EndRendering() = 0;
   // Legacy OpenGL state override. Native pipeline backends use depthStencil

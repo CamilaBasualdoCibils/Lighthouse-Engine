@@ -344,6 +344,14 @@ ImageHandle VulkanRenderDevice::CreateImage(const ImageDesc& desc)
   }
   return handle;
 }
+std::optional<ImageViewDesc> VulkanRenderDevice::GetImageViewDesc(ImageViewHandle handle) const
+{
+  const auto found = m_impl->views.find(handle);
+  if (found == m_impl->views.end())
+    return std::nullopt;
+  return found->second.desc;
+}
+
 ImageLayout VulkanRenderDevice::GetImageLayout(ImageHandle image) const
 {
   return static_cast<ImageLayout>(m_impl->images.at(image).layout);
@@ -406,13 +414,67 @@ void VulkanRenderDevice::DestroyImageView(ImageViewHandle h)
   d.device.destroyImageView(it->second.native, nullptr, d.dispatch);
   d.views.erase(it);
 }
+ImageHandle VulkanRenderDevice::Impl::RegisterExternalImage(
+    vk::Image native, const ImageDesc& desc, SwapchainHandle swap)
+{
+  Require(native && desc.width && desc.height && desc.initialData.empty(),
+          "Invalid external Vulkan image");
+  const auto image = Handle<ImageHandle>(nextImage);
+  images.emplace(image, Image{.native = native, .desc = desc, .swap = swap});
+  return image;
+}
+
+void VulkanRenderDevice::Impl::UnregisterExternalImage(ImageHandle image)
+{
+  const auto found = images.find(image);
+  if (found == images.end())
+    return;
+  Require(!found->second.allocation, "Image is owned by Lighthouse");
+  for (auto view = views.begin(); view != views.end();)
+  {
+    if (view->second.desc.image == image)
+    {
+      device.destroyImageView(view->second.native, nullptr, dispatch);
+      view = views.erase(view);
+    }
+    else
+      ++view;
+  }
+  images.erase(found);
+}
+
+namespace
+{
+template <typename NativeImage> NativeImage CastNativeImage(std::uintptr_t image)
+{
+  if constexpr (std::is_pointer_v<NativeImage>)
+    return reinterpret_cast<NativeImage>(image);
+  else
+    return static_cast<NativeImage>(image);
+}
+} // namespace
+
+ImageHandle VulkanRenderDevice::CreateImportedImage(const ImportedImageDesc& desc)
+{
+  return m_impl->RegisterExternalImage(CastNativeImage<VkImage>(desc.nativeImage), desc.image);
+}
+
+void VulkanRenderDevice::DestroyImportedImage(ImageHandle image)
+{
+  const auto found = m_impl->images.find(image);
+  if (found == m_impl->images.end())
+    return;
+  Require(!found->second.swap, "Window swapchain manages this image");
+  m_impl->UnregisterExternalImage(image);
+}
+
 void VulkanRenderDevice::DestroyImage(ImageHandle h)
 {
   auto& d = *m_impl;
   auto it = d.images.find(h);
   if (it == d.images.end())
     return;
-  Require(!it->second.swap, "Swapchain owns this image");
+  Require(it->second.allocation, "Use the external image owner to release this image");
   for (auto v = d.views.begin(); v != d.views.end();)
     if (v->second.desc.image == h)
     {
