@@ -12,6 +12,8 @@ const char* ControlName(const Lighthouse::InputAction::BindingInfo& binding)
 {
   using namespace Lighthouse;
   const auto control = binding.control;
+  for (const auto& info : binding.device->Info().controls)
+    if (info.control == control) return info.name.c_str();
   if (control.kind == InputControl::Kind::CursorDelta)
     return boost::describe::enum_to_string(
         static_cast<MouseAxis>(control.index), "Unknown");
@@ -33,13 +35,13 @@ const char* ControlName(const Lighthouse::InputAction::BindingInfo& binding)
 }
 } // namespace
 InputSystemTool::InputSystemTool(EngineRuntime& runtime)
-    : m_input(runtime.GetInputSystem())
+    : m_input(runtime.GetInputSystem()), m_io(runtime.GetIOSystem())
 {
 }
 void InputSystemTool::Draw()
 {
   ImGui::TextUnformatted("Backends and available devices");
-  for (auto* backend : m_input.GetBackends())
+  for (auto* backend : m_io.GetBackends())
   {
     ImGui::PushID(backend);
     if (ImGui::TreeNode("Backend", "%.*s", int(backend->Name().size()),
@@ -47,10 +49,7 @@ void InputSystemTool::Draw()
     {
       try
       {
-        for (auto type : {Lighthouse::InputDeviceType::Keyboard,
-                          Lighthouse::InputDeviceType::Mouse,
-                          Lighthouse::InputDeviceType::Controller})
-          for (const auto& device : backend->Enumerate(type))
+        for (const auto& device : backend->EnumerateDevices())
             ImGui::BulletText(
                 "%s [%llu:%llu]", device.name.c_str(),
                 static_cast<unsigned long long>(device.id.backend),
@@ -78,8 +77,13 @@ void InputSystemTool::Draw()
         ImGui::PushID(action.get());
         if (ImGui::TreeNode(action->Name().c_str()))
         {
-          const auto value = action->GetAxis2D();
-          ImGui::Text("Value: %.3f, %.3f", value.x, value.y);
+          std::visit([](const auto& value) {
+            using T = std::decay_t<decltype(value)>;
+            if constexpr (std::is_same_v<T, InputPose>)
+              ImGui::Text("Pose: %.3f, %.3f, %.3f valid=%d/%d", value.position.x, value.position.y, value.position.z, value.positionValid, value.orientationValid);
+            else if constexpr (std::is_same_v<T, bool> || std::is_same_v<T, float>) ImGui::Text("Value: %.3f", double(value));
+            else { for (int i=0; i<value.length(); ++i) { ImGui::Text("%.3f", double(value[i])); ImGui::SameLine(); } ImGui::NewLine(); }
+          }, action->GetValue());
           std::unordered_set<const Lighthouse::IInputDevice*> shown;
           auto bindings = action->GetBindings();
           for (const auto& binding : bindings)

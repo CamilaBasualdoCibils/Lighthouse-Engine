@@ -1,4 +1,5 @@
 #include <Lighthouse/Engine/Core/EngineRuntime.hpp>
+#include <Lighthouse/Engine/XR/IXRBackend.hpp>
 #include <spdlog/spdlog.h>
 
 namespace Lighthouse
@@ -19,44 +20,47 @@ bool EngineRuntime::Initialize(const Config& config,
                                const BackendRegistry& backends)
 {
   Shutdown();
-  std::string inputDiagnostic;
-  if (!m_input.Initialize(config.input, m_windows, inputDiagnostic)) {
-    spdlog::error("Input initialization failed: {}", inputDiagnostic);
+  std::string diagnostic;
+  if (!m_io.Initialize(config.io, config.name, diagnostic))
+  {
+    spdlog::error("IO initialization failed: {}", diagnostic);
     Shutdown();
     return false;
   }
-  try
-  {
-    m_xr.Initialize(config.xr, config.name);
-  }
-  catch (const std::exception& error)
-  {
-    spdlog::error("XR initialization failed: {}", error.what());
-    Shutdown();
-    return false;
-  }
+  const IGraphicsDeviceInterop* interop{};
+  for (auto* backend : m_io.GetBackends())
+    if (auto* xr = dynamic_cast<IXRBackend*>(backend))
+    {
+      if (!interop)
+        interop = xr->GraphicsInterop();
+    }
   const RenderDeviceCreateInfo deviceConfig{
       .applicationName = config.name,
       .queues = {{.capabilities = RenderQueueCapability::Graphics |
                                   RenderQueueCapability::Compute |
                                   RenderQueueCapability::Transfer,
                   .minCount = 1}},
-      .graphicsInterop = m_xr.GetBackend() ? m_xr.GetBackend()->GraphicsInterop() : nullptr};
+      .graphicsInterop = interop};
   m_backend = backends.Select(config.graphics, &deviceConfig);
-  for (const auto& attempt : m_backend.attempts){
+  for (const auto& attempt : m_backend.attempts)
+  {
     if (!attempt.selected)
       spdlog::warn("Graphics backend {}: {}", attempt.backend,
-                   attempt.diagnostic);}
-  if (!m_backend) {
-    if (config.graphics.backends.empty() && !m_xr.GetBackend()) return true;
+                   attempt.diagnostic);
+  }
+  if (!m_backend)
+  {
+    if (config.graphics.backends.empty() && !interop)
+      return true;
     if (config.graphics.backends.empty())
       spdlog::error("XR requires a configured graphics backend");
-    Shutdown(); return false;
+    Shutdown();
+    return false;
   }
   try
   {
-    m_renderer =
-        std::make_unique<RenderGraphComposer>(std::move(m_backend.device), &m_windows);
+    m_renderer = std::make_unique<RenderGraphComposer>(
+        std::move(m_backend.device), &m_io.GetWindowManager());
     spdlog::info("Graphics backend: {} ({})", m_backend.selectedBackend,
                  m_renderer->GetRenderDevice()->GetCapabilities().deviceName);
     return true;
@@ -84,8 +88,7 @@ void EngineRuntime::Shutdown() noexcept
   if (m_backend.backend)
     m_backend.backend->Shutdown();
   m_backend.backend.reset();
-  m_xr.Shutdown();
-  m_windows.Shutdown();
+  m_io.Shutdown();
 }
 
 } // namespace Lighthouse

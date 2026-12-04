@@ -4,6 +4,7 @@
 namespace Lighthouse
 {
 class InputSystem;
+class IOSystem;
 class InputSystemTool final : public ISimpleTool
 {
 public:
@@ -15,7 +16,8 @@ public:
   void Draw() override;
 
 private:
-  InputSystem& m_input;
+    InputSystem& m_input;
+    IOSystem& m_io;
 };
 } // namespace Lighthouse
 #endif

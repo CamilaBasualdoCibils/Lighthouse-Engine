@@ -1,4 +1,4 @@
-#include <Lighthouse/Backends/Input/GLFW/GLFWInputBackend.hpp>
+#include <Lighthouse/Backends/IO/GLFW/GLFWBackend.hpp>
 #include <Lighthouse/Engine/Engine.hpp>
 #ifdef LIGHTHOUSE_EXAMPLE_OpenGL
 #include <Lighthouse/Backends/Render/OpenGL/OpenGLBackend.hpp>
@@ -43,7 +43,7 @@ public:
 int main() {
     Lighthouse::Config config{.name = "Lighthouse Window and Scene Example",
         .graphics = {.selection = Lighthouse::BackendSelection::FirstAvailable}};
-    config.AddInputBackend<Lighthouse::GLFWInputBackend>();
+    config.AddIOBackend<Lighthouse::GLFWBackend>();
 #ifdef LIGHTHOUSE_EXAMPLE_OpenGL
     config.AddRenderBackend<Lighthouse::OpenGLBackend>();
 #endif

@@ -1,8 +1,51 @@
 #pragma once
 #include <cstddef>
+#include <cstdint>
+#include <variant>
+#include <glm/glm.hpp>
+#include <glm/gtc/quaternion.hpp>
 #include <boost/mp11/list.hpp>
 #include <boost/describe/enum.hpp>
 namespace Lighthouse {
+// Timestamp units are nanoseconds in the producing backend's monotonic clock domain.
+// Space IDs are opaque and unique for the lifetime of the reference space.
+struct TrackingSpaceID {
+    std::uint64_t backend{}, space{};
+    bool operator==(const TrackingSpaceID&) const = default;
+};
+struct InputPose {
+    glm::vec3 position{};
+    glm::quat orientation{1, 0, 0, 0};
+    glm::vec3 linearVelocity{}, angularVelocity{};
+    bool positionValid{}, orientationValid{};
+    bool linearVelocityValid{}, angularVelocityValid{};
+    bool positionTracked{}, orientationTracked{};
+    std::int64_t timestamp{};
+    TrackingSpaceID space;
+    bool operator==(const InputPose&) const = default;
+};
+enum class InputActionType { Button, Axis1D, Axis2D, Delta2D, Axis3D, Orientation, Pose, Skeleton };
+using InputValue = std::variant<bool, float, glm::vec2, glm::vec3, glm::quat, InputPose>;
+enum class XRControl : std::size_t {
+    HeadPose, GripPose, AimPose, Trigger, Squeeze, Thumbstick, ThumbstickClick,
+    PrimaryButton, SecondaryButton, Menu, LinearVelocity, AngularVelocity
+};
+struct InputControl {
+    enum class Kind { Button, Axis, Axis2D, Axis3D, Orientation, Pose, Skeleton, CursorDelta };
+    Kind kind;
+    std::size_t index;
+    bool operator==(const InputControl&) const = default;
+    template<class T> static InputControl Button(T id) { return {Kind::Button, static_cast<std::size_t>(id)}; }
+    template<class T> static InputControl Axis(T id) { return {Kind::Axis, static_cast<std::size_t>(id)}; }
+    template<class T> static InputControl Axis2D(T id) { return {Kind::Axis2D, static_cast<std::size_t>(id)}; }
+    template<class T> static InputControl Axis3D(T id) { return {Kind::Axis3D, static_cast<std::size_t>(id)}; }
+    template<class T> static InputControl Orientation(T id) { return {Kind::Orientation, static_cast<std::size_t>(id)}; }
+    template<class T> static InputControl Pose(T id) { return {Kind::Pose, static_cast<std::size_t>(id)}; }
+    static InputControl RawButton(std::size_t id) { return Button(id); }
+    static InputControl RawAxis(std::size_t id) { return Axis(id); }
+    template<class T> static InputControl Delta(T id) { return {Kind::CursorDelta, static_cast<std::size_t>(id)}; }
+    // Skeleton is reserved; no value, control factory or action implementation yet.
+};
 // USB HID keyboard usages, independent of the window/input backend.
 enum class Key : std::size_t {
     A=4, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R, S, T, U, V, W, X, Y, Z,

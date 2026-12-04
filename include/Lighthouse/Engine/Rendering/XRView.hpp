@@ -11,6 +11,9 @@ public:
   explicit XRView(std::unique_ptr<IXRSession> session);
   std::span<const XRProjectionTarget> Targets() const noexcept { return m_session->Targets(); }
   std::span<const XRProjectionView> Views() const noexcept { return m_session->Views(); }
+  auto GetProjectionViews() const noexcept { return Views(); }
+  std::int64_t PredictedDisplayTime() const noexcept { return m_session->PredictedDisplayTime(); }
+  TrackingSpaceID ReferenceSpace() const noexcept { return m_session->ReferenceSpace(); }
   std::span<const RenderGraphResource> TargetResources() const noexcept { return m_resources; }
   XRSessionState State() const noexcept { return m_session->State(); }
   bool LastFrameSubmitted() const noexcept { return m_lastFrameSubmitted; }

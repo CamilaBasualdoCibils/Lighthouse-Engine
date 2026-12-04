@@ -1,49 +1,86 @@
 #pragma once
-#include <cstdint>
-#include <memory>
-#include <string>
-#include <string_view>
-#include <vector>
-#include <Lighthouse/Engine/Core/Handle.hpp>
-
-namespace Lighthouse {
-class WindowManager;
-enum class InputDeviceType { Keyboard, Mouse, Controller };
-// Opaque, process-local UUID. IDs belong to one backend instance and lifetime.
-struct InputDeviceID {
-    std::uint64_t backend{}, device{};
-    bool operator==(const InputDeviceID&) const = default;
+#include <Lighthouse/Engine/IO/IOBackend.hpp>
+#include <optional>
+namespace Lighthouse
+{
+struct InputSample
+{
+  InputControl control;
+  InputValue value;
+  bool active{true};
 };
-struct InputDeviceInfo {
-    InputDeviceID id;
-    InputDeviceType type{};
-    std::string name;
+struct InputDeviceState
+{
+  bool connected{};
+  std::vector<bool> buttons;
+  std::vector<float> axes;
+  double cursorX{}, cursorY{};
+  // Native typed controls. Inactive and missing samples contribute no input.
+  std::vector<InputSample> values;
+  std::optional<InputValue> GetValue(InputControl control) const
+  {
+    if (!connected)
+      return {};
+    for (const auto& sample : values)
+      if (sample.control == control)
+        return sample.active ? std::optional(sample.value) : std::nullopt;
+    if (control.kind == InputControl::Kind::Button &&
+        control.index < buttons.size())
+      return InputValue(bool(buttons[control.index]));
+    if (control.kind == InputControl::Kind::Axis && control.index < axes.size())
+      return InputValue(axes[control.index]);
+    return {};
+  }
 };
-struct InputDeviceState {
-    bool connected{};
-    // Keyboard: USB HID keyboard usages. Mouse: left/right/middle then extra buttons.
-    // Controller: backend-reported button and axis order (standard gamepad when mapped).
-    std::vector<bool> buttons;
-    std::vector<float> axes;
-    double cursorX{}, cursorY{};
-};
-class IInputDevice {
+class IInputDevice : public virtual IIODevice
+{
 public:
-    virtual ~IInputDevice() = default;
-    virtual const InputDeviceInfo& Info() const noexcept = 0;
-    virtual InputDeviceState ReadState() const = 0;
+  virtual InputDeviceState ReadState() const = 0;
+  bool IsConnected() const override
+  {
+    return ReadState().connected;
+  }
 };
-class IInputBackend {
+class IInputBackend : public IIOBackend
+{
 public:
-    virtual ~IInputBackend() = default;
-    virtual std::string_view Name() const noexcept = 0;
-    virtual bool Initialize(WindowManager& windows, std::string& diagnostic) = 0;
-    virtual void Shutdown() noexcept = 0;
-    virtual std::vector<InputDeviceInfo> Enumerate(InputDeviceType type) = 0;
-    // GLFW keyboard/mouse require an engine window. Invalid/foreign IDs throw.
-    virtual std::shared_ptr<IInputDevice> OpenDevice(InputDeviceID id, WindowHandle window = {}) = 0;
-    auto EnumerateKeyboards() { return Enumerate(InputDeviceType::Keyboard); }
-    auto EnumerateMice() { return Enumerate(InputDeviceType::Mouse); }
-    auto EnumerateControllers() { return Enumerate(InputDeviceType::Controller); }
+  virtual bool Initialize(WindowManager& windows, std::string& diagnostic) = 0;
+  bool Initialize(const IOBackendContext& context,
+                  std::string& diagnostic) override
+  {
+    return Initialize(context.windows, diagnostic);
+  }
+  virtual std::vector<InputDeviceInfo> Enumerate(InputDeviceType type) = 0;
+  virtual std::shared_ptr<IInputDevice>
+  OpenDevice(InputDeviceID id, WindowHandle window = {}) = 0;
+  std::vector<IODeviceInfo> EnumerateDevices() override
+  {
+    std::vector<IODeviceInfo> result;
+    for (auto type : {InputDeviceType::Keyboard, InputDeviceType::Mouse,
+                      InputDeviceType::Controller, InputDeviceType::Headset,
+                      InputDeviceType::Tracker, InputDeviceType::Other})
+    {
+      auto devices = Enumerate(type);
+      result.insert(result.end(), devices.begin(), devices.end());
+    }
+    return result;
+  }
+  std::shared_ptr<IIODevice> OpenIODevice(IODeviceID id,
+                                          WindowHandle window = {}) override
+  {
+    return OpenDevice(id, window);
+  }
+  auto EnumerateKeyboards()
+  {
+    return Enumerate(InputDeviceType::Keyboard);
+  }
+  auto EnumerateMice()
+  {
+    return Enumerate(InputDeviceType::Mouse);
+  }
+  auto EnumerateControllers()
+  {
+    return Enumerate(InputDeviceType::Controller);
+  }
 };
 } // namespace Lighthouse

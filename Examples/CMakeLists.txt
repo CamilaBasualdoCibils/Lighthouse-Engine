@@ -1,6 +1,6 @@
 if(TARGET Lighthouse::OpenGLBackend OR TARGET Lighthouse::VulkanBackend)
     add_executable(LighthouseWindowSceneExample WindowScene/main.cpp)
-    target_link_libraries(LighthouseWindowSceneExample PRIVATE Lighthouse::GLFWInputBackend Lighthouse::Engine)
+    target_link_libraries(LighthouseWindowSceneExample PRIVATE Lighthouse::GLFWBackend Lighthouse::Engine)
     foreach(backend IN ITEMS OpenGL Vulkan)
         if(TARGET Lighthouse::${backend}Backend)
             target_link_libraries(LighthouseWindowSceneExample PRIVATE Lighthouse::${backend}Backend)
