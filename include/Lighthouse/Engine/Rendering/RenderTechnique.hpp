@@ -46,6 +46,8 @@ class IRenderTechnique {
 public:
     virtual ~IRenderTechnique() = default;
     virtual void BuildGraph(TechniqueBuildContext& context) = 0;
+    // Output Begin() has acquired the current frame and time-specific projections.
+    virtual void PrepareFrame() {}
 };
 /* template <typename Data>
 class TRenderTechnique :public IRenderTechnique

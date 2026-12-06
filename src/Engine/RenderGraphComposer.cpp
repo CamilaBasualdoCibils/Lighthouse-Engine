@@ -255,6 +255,8 @@ void RenderGraphComposer::Render() {
     for (const auto& slot : m_views)
       if (auto* output = dynamic_cast<IOutputView*>(slot.value.get()))
         output->Begin(this);
+    for (auto& slot : m_techniques)
+      if (slot.value) slot.value->PrepareFrame();
     m_renderGraph.Execute(this, &m_renderGraphAllocator);
     for (const auto& slot : m_views)
       if (auto* output = dynamic_cast<IOutputView*>(slot.value.get()))

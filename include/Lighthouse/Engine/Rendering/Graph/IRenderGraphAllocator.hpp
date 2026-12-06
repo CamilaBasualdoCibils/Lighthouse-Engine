@@ -13,6 +13,7 @@ struct RenderGraphImageDesc {
   uint32_t height;
   ImageFormat format;
   Flags<ImageUsage> usage{ImageUsage::Sampled, ImageUsage::ColorAttachment};
+  std::uint32_t arrayLayers{1};
 };
 struct RenderGraphBufferAllocation
 {

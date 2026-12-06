@@ -34,15 +34,19 @@ public:
   {
     for(auto& image:m_images) {
       const auto& d=image.desc;
-      if(image.available && d.width==desc.width && d.height==desc.height && d.format==desc.format && *d.usage==*desc.usage) {
+      if(image.available && d.width==desc.width && d.height==desc.height && d.format==desc.format && d.arrayLayers==desc.arrayLayers && *d.usage==*desc.usage) {
         image.available=false; return image.allocation;
       }
     }
-    const auto image=m_device.CreateImage({.width=desc.width,.height=desc.height,.format=desc.format,.usage=desc.usage});
+    if (!desc.arrayLayers) throw std::invalid_argument("Graph image must have at least one layer");
+    const auto type=desc.arrayLayers>1 ? ImageType::Image2DArray : ImageType::Image2D;
+    const auto image=m_device.CreateImage({.width=desc.width,.height=desc.height,.format=desc.format,
+        .arrayLayers=desc.arrayLayers,.usage=desc.usage,.type=type});
     ImageViewHandle view;
-    try { view=m_device.CreateImageView({.image=image,.format=desc.format}); }
+    try { view=m_device.CreateImageView({.image=image,.format=desc.format,.type=type,.arrayLayerCount=desc.arrayLayers}); }
     catch (...) { m_device.DestroyImage(image); throw; }
     ImageSubresourceRange range;
+    range.layerCount=desc.arrayLayers;
     if(desc.format==ImageFormat::Depth16 || desc.format==ImageFormat::Depth32) range.aspectMask=ImageAspect::Depth;
     else if(desc.format==ImageFormat::Depth24Stencil8) range.aspectMask={ImageAspect::Depth,ImageAspect::Stencil};
     RenderGraphImageAllocation result{image,view,range};
