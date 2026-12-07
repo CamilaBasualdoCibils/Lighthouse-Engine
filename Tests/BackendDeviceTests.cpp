@@ -1079,7 +1079,7 @@ TEST(BackendRuntimePriorityTests, VulkanFirstWithRealFallback)
   if (const auto* expected = std::getenv("EESG_EXPECT_BACKEND"))
     EXPECT_EQ(runtime.GetGraphicsBackend()->Name(), expected);
   EXPECT_TRUE(
-      runtime.GetRenderer().GetRenderDevice()->GetCapabilities().headless);
+      runtime.GetComposer().GetRenderDevice()->GetCapabilities().headless);
 }
 } // namespace
 namespace

@@ -29,7 +29,7 @@ public:
     InputSystem& GetInputSystem() noexcept { return m_input; }
     const InputSystem& GetInputSystem() const noexcept { return m_input; }
     WindowManager& GetWindowManager() noexcept { return m_io.GetWindowManager(); }
-    RenderGraphComposer& GetRenderer() noexcept { return *m_renderer; }
+    RenderGraphComposer& GetComposer() noexcept { return *m_renderer; }
 
 private:
 #ifdef LIGHTHOUSE_IMGUI

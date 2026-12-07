@@ -26,7 +26,7 @@ EngineRuntime& IApplication::GetRuntime() {
 }
 
 WindowManager& IApplication::GetWindowManager() { return GetRuntime().GetWindowManager(); }
-RenderGraphComposer& IApplication::GetRenderer() { return GetRuntime().GetRenderer(); }
+RenderGraphComposer& IApplication::GetComposer() { return GetRuntime().GetComposer(); }
 IGraphicsBackend* IApplication::GetGraphicsBackend() { return GetRuntime().GetGraphicsBackend(); }
 
 const Config& IApplication::GetConfig() const {

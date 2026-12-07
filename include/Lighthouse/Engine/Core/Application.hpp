@@ -33,7 +33,7 @@ protected:
     
     EngineRuntime& GetRuntime();
     WindowManager& GetWindowManager();
-    RenderGraphComposer& GetRenderer();
+    RenderGraphComposer& GetComposer();
     IGraphicsBackend* GetGraphicsBackend();
     const Config& GetConfig() const;
 
