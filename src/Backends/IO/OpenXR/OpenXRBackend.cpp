@@ -682,7 +682,8 @@ struct OpenXRBackend::Impl::Session final : IXRSession
       target = {recommendation.recommendedImageRectWidth,
                 recommendation.recommendedImageRectHeight, selected->second};
       XrSwapchainCreateInfo swap{XR_TYPE_SWAPCHAIN_CREATE_INFO};
-      swap.usageFlags = XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT;
+      swap.usageFlags = XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT |
+                        XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT;
       swap.format = selected->first;
       swap.sampleCount = swap.faceCount = swap.arraySize = swap.mipCount = 1;
       swap.width = target.width;
@@ -717,7 +718,7 @@ struct OpenXRBackend::Impl::Session final : IXRSession
                {.width = target.width,
                 .height = target.height,
                 .format = target.format,
-                .usage = ImageUsage::ColorAttachment}});
+                .usage = ImageUsage::ColorAttachment | ImageUsage::TransferDestination}});
           auto& registered = swapchain.images.emplace_back();
           registered.image = image;
           registered.view = device.CreateImageView({.image = image});
