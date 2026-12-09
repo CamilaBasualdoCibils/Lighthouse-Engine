@@ -283,6 +283,11 @@ void main(){result.value[gl_GlobalInvocationID.x]=gl_GlobalInvocationID.x*7u+3u;
   compute->BindPipeline(pipeline);
   compute->BindDescriptorSet(0, set);
   compute->Dispatch(4, 1, 1);
+  compute->PipelineBarrier({.memoryBarriers = std::array{MemoryBarrierDesc{
+      .srcStageMask = PipelineStage::ComputeShader,
+      .srcAccessMask = PipelineAccess::ShaderStorageWrite,
+      .dstStageMask = PipelineStage::Transfer,
+      .dstAccessMask = PipelineAccess::TransferRead}}});
   compute->End();
   copy->Begin();
   copy->CopyBuffer(buffer, output, 0, 0, 16);

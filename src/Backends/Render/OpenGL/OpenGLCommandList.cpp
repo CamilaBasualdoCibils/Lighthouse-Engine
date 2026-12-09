@@ -650,7 +650,6 @@ void OpenGLCommandList::CopyBufferCommand::Execute(
 void OpenGLCommandList::DispatchCommand::Execute(OpenGLRenderDevice*) const
 {
   glDispatchCompute(x, y, z);
-  glMemoryBarrier(GL_ALL_BARRIER_BITS);
 }
 void OpenGLCommandList::GenMipMapsCommand::Execute(OpenGLRenderDevice* device) const
 {

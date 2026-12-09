@@ -79,6 +79,7 @@ public:
   {
     throw std::logic_error("Indexed multidraw unsupported by this backend");
   }
+  // Callers record dependencies for dispatch writes with PipelineBarrier.
   virtual void Dispatch(std::uint32_t x, std::uint32_t y, std::uint32_t z) = 0;
 
   // Copies distinct buffers; offsets/size are nonzero-size, 4-byte aligned.
