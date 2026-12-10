@@ -1,5 +1,6 @@
 find_package(glslang CONFIG REQUIRED)
 find_package(slang CONFIG REQUIRED)
+find_package(yaml-cpp CONFIG REQUIRED)
 find_package(glfw3 CONFIG REQUIRED)
 find_package(boost_describe CONFIG REQUIRED)
 find_package(boost_program_options CONFIG REQUIRED)
@@ -44,6 +45,7 @@ target_include_directories(LighthouseEngine PUBLIC
 #target_include_directories(LighthouseEngine PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 target_link_libraries(LighthouseEngine PUBLIC Lighthouse::EngineEmbedded
 glm::glm
+yaml-cpp::yaml-cpp
 fastgltf::fastgltf
 fg::FrameGraph
 Boost::program_options

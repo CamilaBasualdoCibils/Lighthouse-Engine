@@ -3,6 +3,7 @@
 #include <Lighthouse/Engine/Assets/Mesh.hpp>
 #include <Lighthouse/Engine/Assets/Shader.hpp>
 #include <Lighthouse/Engine/Assets/ShaderCompiler.hpp>
+#include <Lighthouse/Engine/Assets/YAML.hpp>
 #include <any>
 #include <boost/container/static_vector.hpp>
 #include <boost/container/small_vector.hpp>

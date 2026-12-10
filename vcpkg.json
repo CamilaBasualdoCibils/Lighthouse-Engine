@@ -59,6 +59,7 @@
     "gtest",
     "rpclib",
     "shader-slang",
+    "yaml-cpp",
     "glslang",
     "spirv-cross",
     "libevdev",
