@@ -22,7 +22,22 @@ namespace {
 
 GLTFAsset LoadGLTFImpl(const std::filesystem::path& path) {
     LIGHTHOUSE_PROFILE_SCOPE("Assets::LoadGLTF");
-    fastgltf::Parser parser;
+    // Material metadata extensions leave the core geometry and image sources intact.
+    using fastgltf::Extensions;
+    fastgltf::Parser parser(Extensions::KHR_texture_transform |
+                            Extensions::KHR_materials_unlit |
+                            Extensions::KHR_materials_pbrSpecularGlossiness |
+                            Extensions::KHR_materials_anisotropy |
+                            Extensions::KHR_materials_clearcoat |
+                            Extensions::KHR_materials_diffuse_transmission |
+                            Extensions::KHR_materials_dispersion |
+                            Extensions::KHR_materials_emissive_strength |
+                            Extensions::KHR_materials_ior |
+                            Extensions::KHR_materials_iridescence |
+                            Extensions::KHR_materials_sheen |
+                            Extensions::KHR_materials_specular |
+                            Extensions::KHR_materials_transmission |
+                            Extensions::KHR_materials_volume);
     auto data = fastgltf::GltfDataBuffer::FromPath(path);
     if (data.error() != fastgltf::Error::None)
         throw std::runtime_error("Failed to read glTF file: " + path.string());
