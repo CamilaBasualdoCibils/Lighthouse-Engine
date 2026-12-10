@@ -4,6 +4,7 @@
 #include <fastgltf/core.hpp>
 #include <fastgltf/tools.hpp>
 #include <charconv>
+#include <spdlog/spdlog.h>
 #include <memory>
 #include <type_traits>
 
@@ -24,7 +25,8 @@ GLTFAsset LoadGLTFImpl(const std::filesystem::path& path) {
     LIGHTHOUSE_PROFILE_SCOPE("Assets::LoadGLTF");
     // Material metadata extensions leave the core geometry and image sources intact.
     using fastgltf::Extensions;
-    fastgltf::Parser parser(Extensions::KHR_texture_transform |
+    fastgltf::Parser parser(Extensions::KHR_lights_punctual |
+                            Extensions::KHR_texture_transform |
                             Extensions::KHR_materials_unlit |
                             Extensions::KHR_materials_pbrSpecularGlossiness |
                             Extensions::KHR_materials_anisotropy |
@@ -334,6 +336,26 @@ GLTFAsset LoadGLTFImpl(const std::filesystem::path& path) {
         if (use == linearUse) result.colorSpace = TextureColorSpace::Linear;
         gltfAsset.textures.push_back(std::move(result));
     }
+    for (const auto& extension : asset->extensionsUsed)
+        if (std::string_view(extension).find("_lights_") != std::string_view::npos &&
+            extension != "KHR_lights_punctual")
+            spdlog::warn("glTF light extension '{}' in '{}' is unsupported", std::string_view(extension), path.string());
+
+    for (const auto& light : asset->lights) {
+        LightAsset result;
+        switch (light.type) {
+        case fastgltf::LightType::Directional: result.type = LightAsset::Type::Directional; break;
+        case fastgltf::LightType::Point: result.type = LightAsset::Type::Point; break;
+        case fastgltf::LightType::Spot: result.type = LightAsset::Type::Spot; break;
+        default: spdlog::warn("Unsupported glTF light '{}' in '{}'", std::string_view(light.name), path.string()); break;
+        }
+        result.color = Vec3(light.color[0], light.color[1], light.color[2]);
+        result.intensity = float(light.intensity);
+        if (light.range) result.range = float(*light.range);
+        if (light.innerConeAngle) result.innerConeAngle = float(*light.innerConeAngle);
+        if (light.outerConeAngle) result.outerConeAngle = float(*light.outerConeAngle);
+        gltfAsset.lights.push_back(result);
+    }
     for (const auto& node : asset->nodes) {
         SceneNodeAsset result;
         result.name = node.name;
@@ -344,6 +366,7 @@ GLTFAsset LoadGLTFImpl(const std::filesystem::path& path) {
         for (const auto child : node.children) result.children.push_back(index(child));
         if (node.meshIndex) result.mesh = index(*node.meshIndex);
         if (node.cameraIndex) result.camera = index(*node.cameraIndex);
+        if (node.lightIndex) result.light = index(*node.lightIndex);
         if (node.skinIndex) result.skin = index(*node.skinIndex);
         gltfAsset.nodes.push_back(std::move(result));
     }

@@ -261,6 +261,17 @@ struct CameraAsset
   std::variant<Perspective, Orthographic> projection{Perspective{}};
 };
 
+struct LightAsset
+{
+  enum class Type { Unsupported, Directional, Point, Spot };
+  Type type{Type::Unsupported};
+  Vec3 color{1.0f};
+  float intensity{1.0f};
+  std::optional<float> range;
+  float innerConeAngle{};
+  float outerConeAngle{0.7853981634f};
+};
+
 struct SceneNodeAsset
 {
   std::string name;
@@ -269,6 +280,7 @@ struct SceneNodeAsset
   std::optional<std::uint32_t> mesh;
   std::optional<std::uint32_t> camera;
   std::optional<std::uint32_t> skin;
+  std::optional<std::uint32_t> light;
 };
 enum class ImageAssetEncoding : uint8_t
 {
@@ -308,6 +320,7 @@ struct GLTFAsset
   std::vector<SkinAsset> skins;
   std::vector<AnimationAsset> animations;
   std::vector<CameraAsset> cameras;
+  std::vector<LightAsset> lights;
   std::optional<std::uint32_t> defaultScene;
   std::optional<TextureLoadOptions> textureOptions;
 };
