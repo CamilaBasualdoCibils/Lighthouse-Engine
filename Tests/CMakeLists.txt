@@ -17,3 +17,7 @@ if((LIGHTHOUSE_BUILD_OPENGL_BACKEND AND LIGHTHOUSE_BUILD_VULKAN_BACKEND) OR LIGH
     target_link_libraries(LighthouseGLTFImageTests PRIVATE Lighthouse::OpenGLBackend Lighthouse::VulkanBackend nlohmann_json::nlohmann_json)
     add_test(NAME LighthouseGLTFImageTests COMMAND LighthouseGLTFImageTests)
 endif()
+
+add_executable(LighthouseTextureLoadingTests TextureLoadingTests.cpp)
+target_link_libraries(LighthouseTextureLoadingTests PRIVATE Lighthouse::Engine GTest::gtest_main)
+gtest_discover_tests(LighthouseTextureLoadingTests)

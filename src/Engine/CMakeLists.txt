@@ -59,6 +59,7 @@ glslang::SPIRV
 glslang::glslang-default-resource-limits
 slang::slang
 $<IF:$<TARGET_EXISTS:mimalloc-static>,mimalloc-static,mimalloc> )
+target_include_directories(LighthouseEngine SYSTEM PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../extern/stb")
 target_compile_features(LighthouseEngine PUBLIC cxx_std_23)
 
 

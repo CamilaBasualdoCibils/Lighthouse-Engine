@@ -4,6 +4,7 @@
 #include <Lighthouse/Engine/Assets/Shader.hpp>
 #include <Lighthouse/Engine/Assets/ShaderCompiler.hpp>
 #include <Lighthouse/Engine/Assets/YAML.hpp>
+#include <Lighthouse/Engine/Assets/TextureLoading.hpp>
 #include <any>
 #include <boost/container/static_vector.hpp>
 #include <boost/container/small_vector.hpp>
@@ -222,6 +223,8 @@ struct TextureAsset
 {
   std::uint32_t image{}; // Index into GLTFAsset::images, not a GPU handle.
   std::optional<std::uint32_t> sampler; // Index into GLTFAsset::samplers.
+  // Empty when a texture is unused or has both color and data uses.
+  std::optional<TextureColorSpace> colorSpace;
 };
 struct SamplerAsset
 {
@@ -306,12 +309,21 @@ struct GLTFAsset
   std::vector<AnimationAsset> animations;
   std::vector<CameraAsset> cameras;
   std::optional<std::uint32_t> defaultScene;
+  std::optional<TextureLoadOptions> textureOptions;
 };
 
 } // namespace Lighthouse
 namespace Lighthouse::Assets
 {
-GLTFAsset ParseGLTF(const std::filesystem::path& path);
+struct GLTFLoadOptions
+{
+  std::optional<TextureLoadOptions> textureOptions;
+};
+
+// Parsing keeps encoded pixels lazy. LoadGLTFTexture resolves a texture index.
+GLTFAsset ParseGLTF(const std::filesystem::path& path, const GLTFLoadOptions& options = {});
+ImageData LoadGLTFTexture(const GLTFAsset& asset, std::uint32_t textureIndex,
+                          std::optional<TextureColorSpace> colorSpace = {});
 std::string LoadText(const std::filesystem::path& path);
 struct ShaderLoadOptions
 {

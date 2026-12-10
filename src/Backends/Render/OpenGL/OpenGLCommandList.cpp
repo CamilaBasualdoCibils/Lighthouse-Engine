@@ -242,6 +242,8 @@ void OpenGLCommandList::BeginRenderCommand::Execute(
   glClipControl(GL_LOWER_LEFT, GL_ZERO_TO_ONE);
   glViewport(desc.offsetX, desc.offsetY, static_cast<GLsizei>(desc.width),
              static_cast<GLsizei>(desc.height));
+  // Encode linear shader outputs and clears when the attachment is sRGB.
+  glEnable(GL_FRAMEBUFFER_SRGB);
   if (desc.clearColor)
   {
     const GLfloat color[]{desc.clearColorValue.x, desc.clearColorValue.y,
@@ -284,6 +286,7 @@ void OpenGLCommandList::EndRenderCommand::Execute(
   // persistent swapchain framebuffer. Release its attachment before graph free.
   glFramebufferTexture(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, 0, 0);
   glDisable(GL_DEPTH_TEST);
+  glDisable(GL_FRAMEBUFFER_SRGB);
   glBindFramebuffer(GL_FRAMEBUFFER, 0);
   auto& framebuffer = device->m_impl->State().activeFramebuffer;
   if (framebuffer)

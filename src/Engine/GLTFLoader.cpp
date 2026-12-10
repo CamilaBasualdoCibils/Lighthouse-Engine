@@ -176,8 +176,50 @@ GLTFAsset LoadGLTFImpl(const std::filesystem::path& path) {
     const auto textureInfo = [&](const fastgltf::TextureInfo& source) {
         return MaterialAsset::TextureInfo{index(source.textureIndex), index(source.texCoordIndex)};
     };
+    constexpr unsigned colorUse = 1, linearUse = 2;
+    std::vector<unsigned> textureUses(asset->textures.size());
+    const auto markTexture = [&](const auto& info, unsigned use) {
+        if (info) textureUses.at(info->textureIndex) |= use;
+    };
     gltfAsset.materials.reserve(asset->materials.size());
     for (const auto& material : asset->materials) {
+        markTexture(material.pbrData.baseColorTexture, colorUse);
+        markTexture(material.pbrData.metallicRoughnessTexture, linearUse);
+        markTexture(material.normalTexture, linearUse);
+        markTexture(material.occlusionTexture, linearUse);
+        markTexture(material.emissiveTexture, colorUse);
+        if (const auto& legacy = material.specularGlossiness) {
+            markTexture(legacy->diffuseTexture, colorUse);
+            markTexture(legacy->specularGlossinessTexture, colorUse);
+        }
+        if (const auto& sheen = material.sheen) {
+            markTexture(sheen->sheenColorTexture, colorUse);
+            markTexture(sheen->sheenRoughnessTexture, linearUse);
+        }
+        if (const auto& specular = material.specular) {
+            markTexture(specular->specularColorTexture, colorUse);
+            markTexture(specular->specularTexture, linearUse);
+        }
+        if (const auto& diffuse = material.diffuseTransmission) {
+            markTexture(diffuse->diffuseTransmissionColorTexture, colorUse);
+            markTexture(diffuse->diffuseTransmissionTexture, linearUse);
+        }
+        if (const auto& anisotropy = material.anisotropy)
+            markTexture(anisotropy->anisotropyTexture, linearUse);
+        if (const auto& clearcoat = material.clearcoat) {
+            markTexture(clearcoat->clearcoatTexture, linearUse);
+            markTexture(clearcoat->clearcoatRoughnessTexture, linearUse);
+            markTexture(clearcoat->clearcoatNormalTexture, linearUse);
+        }
+        if (const auto& iridescence = material.iridescence) {
+            markTexture(iridescence->iridescenceTexture, linearUse);
+            markTexture(iridescence->iridescenceThicknessTexture, linearUse);
+        }
+        if (const auto& transmission = material.transmission)
+            markTexture(transmission->transmissionTexture, linearUse);
+        if (const auto& volume = material.volume)
+            markTexture(volume->thicknessTexture, linearUse);
+
         MaterialAsset result;
         result.name = material.name;
         for (std::size_t i = 0; i < 4; ++i)
@@ -287,6 +329,9 @@ GLTFAsset LoadGLTFImpl(const std::filesystem::path& path) {
             throw std::runtime_error("TextureAsset requires an image");
         TextureAsset result{index(*texture.imageIndex)};
         if (texture.samplerIndex) result.sampler = index(*texture.samplerIndex);
+        const auto use = textureUses[gltfAsset.textures.size()];
+        if (use == colorUse) result.colorSpace = TextureColorSpace::SRGB;
+        if (use == linearUse) result.colorSpace = TextureColorSpace::Linear;
         gltfAsset.textures.push_back(std::move(result));
     }
     for (const auto& node : asset->nodes) {
@@ -316,8 +361,23 @@ GLTFAsset LoadGLTFImpl(const std::filesystem::path& path) {
 
 } // namespace
 
-GLTFAsset ParseGLTF(const std::filesystem::path& path) {
-    return LoadGLTFImpl(path);
+GLTFAsset ParseGLTF(const std::filesystem::path& path, const GLTFLoadOptions& options) {
+    if (options.textureOptions) options.textureOptions->Validate();
+    auto asset = LoadGLTFImpl(path);
+    asset.textureOptions = options.textureOptions;
+    return asset;
+}
+
+ImageData LoadGLTFTexture(const GLTFAsset& asset, std::uint32_t textureIndex,
+                          std::optional<TextureColorSpace> colorSpace) {
+    const auto& texture = asset.textures.at(textureIndex);
+    const auto& source = asset.images.at(texture.image).data;
+    if (asset.textureOptions) asset.textureOptions->Validate();
+    auto image = std::visit([](const auto& data) { return LoadImage(data); }, source);
+    if (asset.textureOptions)
+        return ResizeTexture(std::move(image), *asset.textureOptions,
+                             colorSpace ? colorSpace : texture.colorSpace);
+    return image;
 }
 
 } // namespace Lighthouse::Assets
