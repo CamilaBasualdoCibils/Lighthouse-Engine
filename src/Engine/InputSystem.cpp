@@ -12,8 +12,17 @@ void InputSystem::RemoveActionSet(const std::shared_ptr<InputActionSet>& set) {
     std::erase(m_actionSets, set);
 }
 void InputSystem::Update() {
-    InputAction::States states;
     const auto sets = m_actionSets;
+    UpdateSets(sets);
+}
+void InputSystem::Update(const std::shared_ptr<InputActionSet>& set) {
+    if (set && std::ranges::find(m_actionSets, set) != m_actionSets.end()) {
+        const auto retained = set;
+        UpdateSets(std::span(&retained, 1));
+    }
+}
+void InputSystem::UpdateSets(std::span<const std::shared_ptr<InputActionSet>> sets) {
+    InputAction::States states;
     for (const auto& set : sets) if (set->m_enabled)
         for (const auto& action : set->m_actions)
             for (const auto& binding : action->m_bindings)

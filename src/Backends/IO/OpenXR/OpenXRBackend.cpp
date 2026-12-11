@@ -1035,6 +1035,18 @@ struct OpenXRBackend::Impl::Session final : IXRSession
     }
   }
 
+  std::optional<InputPose> TrackingPose(XRControl control, std::uint32_t hand) const override
+  {
+    if (!begun || !running || hand > 1)
+      return {};
+    const auto slot = control == XRControl::HeadPose ? 0u : hand + 1;
+    const auto sample = backend.input[slot].GetValue(InputControl::Pose(control));
+    if (sample)
+      if (const auto* pose = std::get_if<InputPose>(&*sample))
+        return *pose;
+    return {};
+  }
+
   void BeginFrame() override
   {
     // Frame pacing may block. Hold a current context only for calls that may

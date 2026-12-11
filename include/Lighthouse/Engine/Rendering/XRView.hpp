@@ -23,6 +23,12 @@ public:
     return m_session->PredictedDisplayPeriod();
   }
 
+  std::optional<InputPose> TrackingPose(XRControl control, std::uint32_t hand = 0) const
+  {
+    return m_frameOpen ? m_session->TrackingPose(control, hand) : std::nullopt;
+  }
+  bool HasOpenFrame() const noexcept { return m_frameOpen; }
+
   void BuildGraph(ViewBuildContext&) override;
   void Detach(RenderGraphComposer&) override;
   void Begin(RenderGraphComposer*) override;
@@ -34,5 +40,6 @@ private:
   std::vector<RenderGraphResource> m_resources;
   std::vector<bool> m_submitted;
   bool m_lastFrameSubmitted{};
+  bool m_frameOpen{};
 };
 } // namespace Lighthouse

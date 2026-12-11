@@ -7,6 +7,7 @@
 #include <cmath>
 #include <glm/gtc/matrix_transform.hpp>
 #include <span>
+#include <optional>
 #include <stdexcept>
 #include <string>
 
@@ -108,6 +109,7 @@ public:
   {
     return {};
   }
+  virtual std::optional<InputPose> TrackingPose(XRControl, std::uint32_t = 0) const { return {}; }
   virtual void BeginFrame() = 0;
   // The caller retires all image work before ending this frame.
   virtual void EndFrame(bool submitProjection) = 0;

@@ -41,6 +41,8 @@ void WindowView::BuildGraph(ViewBuildContext& ctx)
     builder.SetSideEffect();
   },[this](const Data& data,FrameGraphPassResources& resources,RenderGraphExecutePassContext& execute) {
     const auto& image=resources.get<ImportedWindowView>(data.image);
+    if (!image.currentImageView)
+      return;
     const auto size=GetWindow()->GetFramebufferSize();
     execute.commandList->BeginRendering({.colorAttachment=image.currentImageView,.clearColor=true,.width=size.width,.height=size.height});
     execute.commandList->EndRendering();
@@ -49,7 +51,12 @@ void WindowView::BuildGraph(ViewBuildContext& ctx)
 }
 void WindowView::Begin(RenderGraphComposer* renderer)
 {
-
+  const auto size = GetWindow()->GetFramebufferSize();
+  if (!size.width || !size.height)
+  {
+    m_acquiredImage.reset();
+    return;
+  }
   const auto acquire =
       renderer->GetRenderDevice()->AcquireSwapchainImage(swapchain);
   m_acquiredImage = acquire;
@@ -59,6 +66,8 @@ void WindowView::Begin(RenderGraphComposer* renderer)
 }
 void WindowView::End(RenderGraphComposer* renderer)
 {
+  if (!m_acquiredImage)
+    return;
   const auto finished=m_acquiredImage->finished;
   renderer->GetRenderDevice()->GetQueue(0)->Present(swapchain,finished ? std::span(&finished,1) : std::span<const SemaphoreHandle>{});
   m_acquiredImage.reset();

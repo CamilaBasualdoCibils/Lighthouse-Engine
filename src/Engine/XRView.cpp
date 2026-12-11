@@ -34,11 +34,15 @@ void XRView::BuildGraph(ViewBuildContext& context)
 
 void XRView::Detach(RenderGraphComposer& renderer)
 {
+  Abort(&renderer);
   renderer.GetRenderGraph().Clear();
 }
 
 void XRView::Begin(RenderGraphComposer*)
 {
+  if (m_frameOpen)
+    return;
+  m_frameOpen = true;
   m_lastFrameSubmitted = false;
   std::fill(m_submitted.begin(), m_submitted.end(), false);
   m_session->BeginFrame();
@@ -50,12 +54,15 @@ void XRView::End(RenderGraphComposer* renderer)
     renderer->GetRenderGraph().Drain();
   const auto submit = !m_submitted.empty() &&
       std::ranges::all_of(m_submitted, [](bool ready) { return ready; });
+  m_frameOpen = false;
   m_session->EndFrame(submit);
   m_lastFrameSubmitted = submit;
 }
 
 void XRView::Abort(RenderGraphComposer* renderer) noexcept
 {
+  if (!std::exchange(m_frameOpen, false))
+    return;
   try
   {
     if (!Views().empty())
