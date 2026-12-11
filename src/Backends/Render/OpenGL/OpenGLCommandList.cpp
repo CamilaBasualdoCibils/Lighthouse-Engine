@@ -1,5 +1,6 @@
 #include "OpenGLCommandList.hpp"
 #include "OpenGLRenderDeviceImpl.hpp"
+#include <Lighthouse/Engine/Assets/ImageData.hpp>
 
 #include <stdexcept>
 
@@ -650,6 +651,69 @@ void OpenGLCommandList::CopyBufferCommand::Execute(
   glCopyNamedBufferSubData(a.id, b.id, srcOffset, dstOffset, bytes);
   glMemoryBarrier(GL_ALL_BARRIER_BITS);
 }
+void OpenGLCommandList::CopyBufferToImageCommand::Execute(OpenGLRenderDevice* device) const
+{
+  auto& state = *device->m_impl;
+  state.ActivateImage(dst);
+  const auto& buffer = state.R().buffers.at(src);
+  const auto& image = state.R().images.at(dst);
+  if (image.type != ImageType::Image2D || !image.usage.Contains(ImageUsage::TransferDestination) ||
+      !buffer.metadata.usage.Contains(BufferUsage::TransferSrc))
+    throw std::invalid_argument("Invalid buffer-to-image copy");
+
+  GLenum format = GL_RGBA;
+  GLenum type = GL_UNSIGNED_BYTE;
+  switch (image.format)
+  {
+  case ImageFormat::R8: case ImageFormat::R16f: case ImageFormat::R32f: format = GL_RED; break;
+  case ImageFormat::RG8: case ImageFormat::RG16f: case ImageFormat::RG32f: format = GL_RG; break;
+  case ImageFormat::RGB8: case ImageFormat::RGB16f: case ImageFormat::RGB32f: format = GL_RGB; break;
+  case ImageFormat::RGBA8: case ImageFormat::RGBA8Srgb: case ImageFormat::RGBA16f: case ImageFormat::RGBA32f: break;
+  case ImageFormat::BGRA8: case ImageFormat::BGRA8Srgb: format = GL_BGRA; break;
+  default: throw std::invalid_argument("Unsupported buffer-to-image pixel format");
+  }
+  switch (image.format)
+  {
+  case ImageFormat::R16f: case ImageFormat::RG16f: case ImageFormat::RGB16f: case ImageFormat::RGBA16f:
+    type = GL_HALF_FLOAT; break;
+  case ImageFormat::R32f: case ImageFormat::RG32f: case ImageFormat::RGB32f: case ImageFormat::RGBA32f:
+    type = GL_FLOAT; break;
+  default: break;
+  }
+  GLint levels{}, width{}, height{}, samples{};
+  glGetTextureParameteriv(image.id, GL_TEXTURE_IMMUTABLE_LEVELS, &levels);
+  if (region.mipLevel >= static_cast<std::uint32_t>(levels))
+    throw std::invalid_argument("Buffer-to-image copy mip level is out of range");
+  glGetTextureLevelParameteriv(image.id, region.mipLevel, GL_TEXTURE_WIDTH, &width);
+  glGetTextureLevelParameteriv(image.id, region.mipLevel, GL_TEXTURE_HEIGHT, &height);
+  glGetTextureLevelParameteriv(image.id, region.mipLevel, GL_TEXTURE_SAMPLES, &samples);
+  const auto texelSize = ImageData::BytesPerPixel(image.format);
+  if (samples > 1 || width <= 0 || height <= 0 || region.bufferOffset % 4 ||
+      region.bufferOffset % texelSize || region.bufferOffset > buffer.metadata.size ||
+      std::uint64_t(width) * height * texelSize > buffer.metadata.size - region.bufferOffset)
+    throw std::invalid_argument("Invalid buffer-to-image copy extent or source offset");
+
+  GLint oldBuffer{}, alignment{}, rowLength{}, skipPixels{}, skipRows{};
+  glGetIntegerv(GL_PIXEL_UNPACK_BUFFER_BINDING, &oldBuffer);
+  glGetIntegerv(GL_UNPACK_ALIGNMENT, &alignment);
+  glGetIntegerv(GL_UNPACK_ROW_LENGTH, &rowLength);
+  glGetIntegerv(GL_UNPACK_SKIP_PIXELS, &skipPixels);
+  glGetIntegerv(GL_UNPACK_SKIP_ROWS, &skipRows);
+  glBindBuffer(GL_PIXEL_UNPACK_BUFFER, buffer.id);
+  glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+  glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+  glPixelStorei(GL_UNPACK_SKIP_PIXELS, 0);
+  glPixelStorei(GL_UNPACK_SKIP_ROWS, 0);
+  glMemoryBarrier(GL_PIXEL_BUFFER_BARRIER_BIT);
+  glTextureSubImage2D(image.id, region.mipLevel, 0, 0, width, height, format, type,
+                     reinterpret_cast<const void*>(static_cast<std::uintptr_t>(region.bufferOffset)));
+  glPixelStorei(GL_UNPACK_SKIP_ROWS, skipRows);
+  glPixelStorei(GL_UNPACK_SKIP_PIXELS, skipPixels);
+  glPixelStorei(GL_UNPACK_ROW_LENGTH, rowLength);
+  glPixelStorei(GL_UNPACK_ALIGNMENT, alignment);
+  glBindBuffer(GL_PIXEL_UNPACK_BUFFER, oldBuffer);
+}
+
 void OpenGLCommandList::DispatchCommand::Execute(OpenGLRenderDevice*) const
 {
   glDispatchCompute(x, y, z);

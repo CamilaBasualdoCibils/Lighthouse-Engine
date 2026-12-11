@@ -90,6 +90,7 @@ public:
   void DestroyDescriptorSet(DescriptorSetHandle) override;
   void DestroyPipelineLayout(PipelineLayoutHandle) override;
   void DestroySampler(SamplerHandle) override;
+  std::unique_ptr<IRenderBindlessTable> CreateBindlessTable(const RenderBindlessTableDesc&) override;
   RenderCapabilities GetCapabilities() const override;
   SurfaceHandle CreateSurface(Window&) override;
   void DestroySurface(SurfaceHandle) override;
@@ -114,6 +115,7 @@ private:
   class Queue;
   std::vector<std::unique_ptr<IRenderQueue>> m_queues;
   friend class VulkanCommandList;
+  friend class VulkanBindlessTable;
   struct Impl;
   std::unique_ptr<Impl> m_impl;
 };

@@ -83,6 +83,7 @@ struct VulkanRenderDevice::Impl
   Map<FenceHandle, vk::Fence> fences;
   Map<SemaphoreHandle, vk::Semaphore> semaphores;
   vk::DescriptorPool descriptorPool;
+  bool bindlessStorageBuffers{};
   RenderCapabilities capabilities;
   std::uint64_t owner{};
   std::uint32_t nextImage{1}, nextView{1}, nextBuffer{1}, nextModule{1},

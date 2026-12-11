@@ -275,6 +275,34 @@ void VulkanCommandList::CopyBuffer(BufferHandle src, BufferHandle dst,
                              vk::BufferCopy(srcOffset, dstOffset, bytes),
                              m_impl->device.dispatch);
 }
+void VulkanCommandList::CopyBufferToImage(BufferHandle src, ImageHandle dst,
+                                          const BufferImageCopyRegion& region)
+{
+  auto& device = m_impl->device;
+  const auto& buffer = device.buffers.at(src);
+  const auto& image = device.images.at(dst);
+  const auto& desc = image.desc;
+  const auto texelSize = ImageData::BytesPerPixel(desc.format);
+  Require(texelSize && Aspect(desc.format) == vk::ImageAspectFlagBits::eColor &&
+          desc.type == ImageType::Image2D && desc.arrayLayers == 1 &&
+          desc.sampleCount == 1 && region.mipLevel < desc.mipLevels &&
+          desc.usage.Contains(ImageUsage::TransferDestination) &&
+          buffer.desc.usage.Contains(BufferUsage::TransferSrc) &&
+          image.layout == vk::ImageLayout::eTransferDstOptimal &&
+          region.bufferOffset % 4 == 0 && region.bufferOffset % texelSize == 0,
+          "Invalid buffer-to-image copy");
+  const auto width = std::max(1u, desc.width >> region.mipLevel);
+  const auto height = std::max(1u, desc.height >> region.mipLevel);
+  Require(region.bufferOffset <= buffer.desc.size &&
+          std::uint64_t(width) * height * texelSize <= buffer.desc.size - region.bufferOffset,
+          "Buffer-to-image copy exceeds source buffer");
+  vk::BufferImageCopy copy;
+  copy.setBufferOffset(region.bufferOffset)
+      .setImageSubresource({vk::ImageAspectFlagBits::eColor, region.mipLevel, 0, 1})
+      .setImageExtent({width, height, 1});
+  m_impl->command.copyBufferToImage(buffer.native, image.native, vk::ImageLayout::eTransferDstOptimal,
+                                   copy, device.dispatch);
+}
 void VulkanCommandList::BlitImage(ImageHandle src, ImageHandle dst,
                                   const BlitRegion& desc, ImageFilter filter)
 {

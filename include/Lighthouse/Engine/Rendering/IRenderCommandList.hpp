@@ -90,6 +90,14 @@ public:
     throw std::logic_error("Buffer copy unsupported");
   }
 
+  // Copies tightly packed bytes for one complete color mip of a single-layer
+  // 2D image. The destination must be in TransferDestination layout and the
+  // source offset must be aligned to both four bytes and the texel size.
+  virtual void CopyBufferToImage(BufferHandle, ImageHandle, const BufferImageCopyRegion&)
+  {
+    throw std::logic_error("Buffer-to-image copy unsupported");
+  }
+
   // Caller declares graph dependencies; generated levels finish ready for sampling.
   virtual void GenMipMaps(const GenMipMapsDesc&)
   {

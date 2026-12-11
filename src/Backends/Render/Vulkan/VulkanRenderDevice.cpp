@@ -285,6 +285,10 @@ void VulkanRenderDevice::Impl::Init(
         f12.descriptorBindingPartiallyBound;
     enabled12.shaderSampledImageArrayNonUniformIndexing =
         f12.shaderSampledImageArrayNonUniformIndexing;
+    enabled12.shaderStorageBufferArrayNonUniformIndexing =
+        f12.shaderStorageBufferArrayNonUniformIndexing;
+    bindlessStorageBuffers = enabled12.shaderStorageBufferArrayNonUniformIndexing &&
+        enabled12.descriptorBindingStorageBufferUpdateAfterBind;
     vk::PhysicalDeviceVulkan13Features enabled13;
     enabled13.dynamicRendering = true;
     enabled13.synchronization2 = true;
@@ -367,6 +371,7 @@ void VulkanRenderDevice::Impl::Init(
     capabilities.bindlessResources =
         enabled12.runtimeDescriptorArray &&
         enabled12.descriptorBindingPartiallyBound &&
+        enabled12.descriptorBindingSampledImageUpdateAfterBind &&
         enabled12.shaderSampledImageArrayNonUniformIndexing;
     capabilities.hardwareRayTracing =
         rayTracing.rayTracingPipeline && acceleration.accelerationStructure &&

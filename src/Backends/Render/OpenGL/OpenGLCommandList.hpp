@@ -106,6 +106,13 @@ public:
         std::uint32_t x, y, z;
         void Execute(OpenGLRenderDevice* device) const;
     };
+    struct CopyBufferToImageCommand
+    {
+        BufferHandle src;
+        ImageHandle dst;
+        BufferImageCopyRegion region;
+        void Execute(OpenGLRenderDevice*) const;
+    };
     struct GenMipMapsCommand {
         GenMipMapsDesc desc;
         void Execute(OpenGLRenderDevice*) const;
@@ -167,7 +174,7 @@ public:
                      BindPipelineCommand, BindDescriptorSetCommand,
                      BindVertexBufferCommand, BindIndexBufferCommand,
                      BindTextureCommand, DrawCommand, DrawIndexedCommand,
-                     MultiDrawCommand, DispatchCommand, CopyBufferCommand,
+                     MultiDrawCommand, DispatchCommand, CopyBufferCommand, CopyBufferToImageCommand,
                      BlitImageCommand, GenMipMapsCommand, DrawIndexCommand, StencilReferenceCommand
 #ifdef LIGHTHOUSE_IMGUI
                      , ImGuiDrawCommand
@@ -206,6 +213,10 @@ public:
     void SetStencilReference(std::uint32_t reference) override { m_commands.emplace_back(StencilReferenceCommand{reference}); }
     void SetDrawIndex(std::uint32_t index) override { m_commands.emplace_back(DrawIndexCommand{index}); }
     void Dispatch(std::uint32_t x, std::uint32_t y, std::uint32_t z) override { m_commands.emplace_back(DispatchCommand{x, y, z}); }
+  void CopyBufferToImage(BufferHandle src, ImageHandle dst, const BufferImageCopyRegion& region) override {
+      if (!Begun || m_rendering) throw std::logic_error("Image upload must be recorded outside rendering");
+      m_commands.emplace_back(CopyBufferToImageCommand{src, dst, region});
+  }
   void GenMipMaps(const GenMipMapsDesc& desc) override {
       if (!Begun) throw std::logic_error("Begin command recording first");
       if (m_rendering) throw std::logic_error("Mipmap generation must be outside rendering");

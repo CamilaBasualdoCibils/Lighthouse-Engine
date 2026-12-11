@@ -516,6 +516,12 @@ struct GenMipMapsDesc
   ImageLayout oldLayout{ImageLayout::ShaderReadOnly},newLayout{ImageLayout::ShaderReadOnly};
 };
 
+struct BufferImageCopyRegion
+{
+  std::uint64_t bufferOffset{};
+  std::uint32_t mipLevel{};
+};
+
 struct BlitRegion
 {
   ImageSubresourceLayers srcSubresource;

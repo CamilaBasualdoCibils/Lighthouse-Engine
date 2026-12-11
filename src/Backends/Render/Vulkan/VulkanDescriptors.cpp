@@ -1,6 +1,134 @@
 #include "VulkanDeviceState.hpp"
 namespace Lighthouse
 {
+class VulkanBindlessTable final : public IRenderBindlessTable
+{
+public:
+  VulkanBindlessTable(VulkanRenderDevice& owner, const RenderBindlessTableDesc& desc)
+      : m_device(*owner.m_impl), m_desc(desc)
+  {
+    Require(m_device.capabilities.bindlessResources,
+            "Vulkan bindless tables require runtime descriptor arrays, non-uniform sampled image indexing, partially bound descriptors and sampled image update-after-bind");
+    Require(!desc.storageBuffers || m_device.bindlessStorageBuffers,
+            "Vulkan bindless storage buffers require non-uniform indexing and update-after-bind");
+    Require(desc.sampledImages || desc.samplers || desc.storageBuffers, "An empty bindless table is invalid");
+
+    auto properties = m_device.physical.getProperties2<
+        vk::PhysicalDeviceProperties2, vk::PhysicalDeviceDescriptorIndexingProperties>(m_device.dispatch);
+    const auto& limits = properties.get<vk::PhysicalDeviceDescriptorIndexingProperties>();
+    const auto total = std::uint64_t(desc.sampledImages) + desc.samplers + desc.storageBuffers;
+    Require(desc.sampledImages <= std::min(limits.maxPerStageDescriptorUpdateAfterBindSampledImages,
+                                          limits.maxDescriptorSetUpdateAfterBindSampledImages) &&
+            desc.samplers <= std::min(limits.maxPerStageDescriptorUpdateAfterBindSamplers,
+                                      limits.maxDescriptorSetUpdateAfterBindSamplers) &&
+            desc.storageBuffers <= std::min(limits.maxPerStageDescriptorUpdateAfterBindStorageBuffers,
+                                            limits.maxDescriptorSetUpdateAfterBindStorageBuffers) &&
+            total <= limits.maxPerStageUpdateAfterBindResources &&
+            total <= limits.maxUpdateAfterBindDescriptorsInAllPools,
+            "Requested Vulkan bindless table exceeds descriptor indexing limits");
+
+    std::vector<vk::DescriptorSetLayoutBinding> bindings;
+    std::vector<vk::DescriptorPoolSize> sizes;
+    const auto add = [&](unsigned binding, vk::DescriptorType type, unsigned count)
+    {
+      if (!count)
+        return;
+      bindings.emplace_back(binding, type, count, vk::ShaderStageFlagBits::eAll);
+      sizes.emplace_back(type, count);
+    };
+    add(0, vk::DescriptorType::eSampledImage, desc.sampledImages);
+    add(1, vk::DescriptorType::eSampler, desc.samplers);
+    add(2, vk::DescriptorType::eStorageBuffer, desc.storageBuffers);
+    const std::vector<vk::DescriptorBindingFlags> flags(bindings.size(),
+        vk::DescriptorBindingFlagBits::ePartiallyBound | vk::DescriptorBindingFlagBits::eUpdateAfterBind);
+    vk::DescriptorSetLayoutBindingFlagsCreateInfo bindingFlags(flags);
+    vk::DescriptorSetLayoutCreateInfo layoutInfo(vk::DescriptorSetLayoutCreateFlagBits::eUpdateAfterBindPool, bindings);
+    layoutInfo.setPNext(&bindingFlags);
+    m_nativeLayout = m_device.device.createDescriptorSetLayout(layoutInfo, nullptr, m_device.dispatch);
+    try
+    {
+      m_pool = m_device.device.createDescriptorPool(
+          vk::DescriptorPoolCreateInfo(vk::DescriptorPoolCreateFlagBits::eUpdateAfterBind, 1, sizes),
+          nullptr, m_device.dispatch);
+      m_nativeSet = m_device.device.allocateDescriptorSets(
+          vk::DescriptorSetAllocateInfo(m_pool, m_nativeLayout), m_device.dispatch).front();
+      m_layout = m_device.Handle<DescriptorSetLayoutHandle>(m_device.nextSetLayout);
+      m_device.setLayouts.emplace(m_layout, VulkanRenderDevice::Impl::SetLayout{m_nativeLayout, {}});
+      m_set = m_device.Handle<DescriptorSetHandle>(m_device.nextSet);
+      m_device.sets.emplace(m_set, VulkanRenderDevice::Impl::Set{m_nativeSet, m_layout});
+    }
+    catch (...)
+    {
+      Release();
+      throw;
+    }
+  }
+
+  ~VulkanBindlessTable() override { Release(); }
+  DescriptorSetLayoutHandle GetLayout() const noexcept override { return m_layout; }
+  DescriptorSetHandle GetSet() const noexcept override { return m_set; }
+  void SetSampledImage(std::uint32_t index, ImageViewHandle handle) override
+  {
+    Require(index < m_desc.sampledImages, "Vulkan bindless sampled image index out of range");
+    const auto& view = m_device.views.at(handle);
+    Require(m_device.images.at(view.desc.image).desc.usage.Contains(ImageUsage::Sampled),
+            "Vulkan bindless image requires Sampled usage");
+    vk::DescriptorImageInfo info({}, view.native, vk::ImageLayout::eShaderReadOnlyOptimal);
+    vk::WriteDescriptorSet write(m_nativeSet, 0, index, 1, vk::DescriptorType::eSampledImage);
+    write.setPImageInfo(&info);
+    m_device.device.updateDescriptorSets(write, {}, m_device.dispatch);
+  }
+
+  void SetSampler(std::uint32_t index, SamplerHandle handle) override
+  {
+    Require(index < m_desc.samplers, "Vulkan bindless sampler index out of range");
+    vk::DescriptorImageInfo info(m_device.samplers.at(handle), {}, vk::ImageLayout::eUndefined);
+    vk::WriteDescriptorSet write(m_nativeSet, 1, index, 1, vk::DescriptorType::eSampler);
+    write.setPImageInfo(&info);
+    m_device.device.updateDescriptorSets(write, {}, m_device.dispatch);
+  }
+
+  void SetStorageBuffer(std::uint32_t index, const DescriptorBufferInfo& desc) override
+  {
+    Require(index < m_desc.storageBuffers, "Vulkan bindless storage buffer index out of range");
+    const auto& buffer = m_device.buffers.at(desc.buffer);
+    Require(buffer.desc.usage.Contains(BufferUsage::Storage) && desc.offset < buffer.desc.size &&
+                desc.offset % m_device.properties.limits.minStorageBufferOffsetAlignment == 0,
+            "Invalid Vulkan bindless storage buffer");
+    const auto range = desc.range == WholeBuffer ? buffer.desc.size - desc.offset : desc.range;
+    Require(range && range <= buffer.desc.size - desc.offset &&
+                range <= m_device.properties.limits.maxStorageBufferRange,
+            "Vulkan bindless storage buffer range is out of bounds");
+    vk::DescriptorBufferInfo info(buffer.native, desc.offset, range);
+    vk::WriteDescriptorSet write(m_nativeSet, 2, index, 1, vk::DescriptorType::eStorageBuffer);
+    write.setPBufferInfo(&info);
+    m_device.device.updateDescriptorSets(write, {}, m_device.dispatch);
+  }
+
+private:
+  void Release() noexcept
+  {
+    m_device.sets.erase(m_set);
+    m_device.setLayouts.erase(m_layout);
+    if (m_pool)
+      m_device.device.destroyDescriptorPool(m_pool, nullptr, m_device.dispatch);
+    m_device.device.destroyDescriptorSetLayout(m_nativeLayout, nullptr, m_device.dispatch);
+  }
+
+  VulkanRenderDevice::Impl& m_device;
+  RenderBindlessTableDesc m_desc;
+  DescriptorSetHandle m_set{};
+  DescriptorSetLayoutHandle m_layout{};
+  vk::DescriptorPool m_pool;
+  vk::DescriptorSetLayout m_nativeLayout;
+  vk::DescriptorSet m_nativeSet;
+};
+
+std::unique_ptr<IRenderBindlessTable> VulkanRenderDevice::CreateBindlessTable(const RenderBindlessTableDesc& desc)
+{
+  return std::make_unique<VulkanBindlessTable>(*this, desc);
+}
+
 ShaderModuleHandle
 VulkanRenderDevice::CreateShaderModule(const ShaderModuleDesc& desc)
 {

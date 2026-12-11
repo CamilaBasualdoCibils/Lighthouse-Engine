@@ -1,4 +1,5 @@
 #pragma once
+#include <Lighthouse/Engine/Rendering/IRenderBindlessTable.hpp>
 #include <Lighthouse/Engine/Rendering/GraphicsInterop.hpp>
 
 #include <Lighthouse/Engine/Rendering/IRenderQueue.hpp>
@@ -165,6 +166,11 @@ public:
   virtual void DestroyDescriptorSet(DescriptorSetHandle) = 0;
   virtual void DestroyPipelineLayout(PipelineLayoutHandle) = 0;
   virtual void DestroySampler(SamplerHandle) = 0;
+
+  virtual std::unique_ptr<IRenderBindlessTable> CreateBindlessTable(const RenderBindlessTableDesc&)
+  {
+    throw std::logic_error("Bindless tables are unsupported by this render device");
+  }
 
   virtual RenderCapabilities GetCapabilities() const = 0;
   virtual void WaitIdle() = 0;

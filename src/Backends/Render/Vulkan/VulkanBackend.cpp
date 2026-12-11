@@ -40,6 +40,7 @@ bool VulkanBackend::Initialize(std::string& diagnostic)
       m_capabilities.computeShaders = true;
       m_capabilities.bindlessResources =
           f12.runtimeDescriptorArray && f12.descriptorBindingPartiallyBound &&
+          f12.descriptorBindingSampledImageUpdateAfterBind &&
           f12.shaderSampledImageArrayNonUniformIndexing;
       m_capabilities.multiview = f11.multiview;
       diagnostic.clear();
