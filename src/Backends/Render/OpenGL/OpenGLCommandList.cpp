@@ -390,6 +390,7 @@ void OpenGLCommandList::BindPipelineCommand::Execute(
     vao->second = CreateVertexArray(pipeline.layout);
   glBindVertexArray(vao->second);
   glUseProgram(pipeline.program);
+  glPolygonMode(GL_FRONT_AND_BACK, pipeline.polygonMode == PolygonMode::Line ? GL_LINE : GL_FILL);
   if(pipeline.depthStencil.depthTest) glEnable(GL_DEPTH_TEST); else glDisable(GL_DEPTH_TEST);
   glDepthMask(pipeline.depthStencil.depthWrite ? GL_TRUE : GL_FALSE);
   constexpr std::array<GLenum,8> compare{GL_NEVER,GL_LESS,GL_EQUAL,GL_LEQUAL,GL_GREATER,GL_NOTEQUAL,GL_GEQUAL,GL_ALWAYS};

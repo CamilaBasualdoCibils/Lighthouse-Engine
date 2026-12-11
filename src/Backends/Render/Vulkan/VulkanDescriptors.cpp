@@ -366,8 +366,12 @@ VulkanRenderDevice::CreatePipeline(const GraphicsPipelineDesc& desc)
     vk::PipelineInputAssemblyStateCreateInfo assembly({},
                                                       Topology(desc.topology));
     vk::PipelineViewportStateCreateInfo viewport({}, 1, nullptr, 1, nullptr);
+    if (desc.polygonMode == PolygonMode::Line && !d.physical.getFeatures(d.dispatch).fillModeNonSolid)
+      throw std::runtime_error("Polygon line mode requires non-solid fill support");
+    const auto polygonMode = desc.polygonMode == PolygonMode::Line
+        ? vk::PolygonMode::eLine : vk::PolygonMode::eFill;
     vk::PipelineRasterizationStateCreateInfo raster(
-        {}, false, false, vk::PolygonMode::eFill, vk::CullModeFlagBits::eNone,
+        {}, false, false, polygonMode, vk::CullModeFlagBits::eNone,
         vk::FrontFace::eCounterClockwise, false, 0, 0, 0, 1);
     vk::PipelineMultisampleStateCreateInfo samples({},
                                                    Samples(desc.sampleCount));

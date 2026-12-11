@@ -14,6 +14,7 @@ void XRView::BuildGraph(ViewBuildContext& context)
 {
   m_resources.clear();
   const auto targets = Targets();
+  m_submitted.resize(targets.size());
   m_resources.reserve(targets.size());
   for (std::size_t index = 0; index < targets.size(); ++index)
   {

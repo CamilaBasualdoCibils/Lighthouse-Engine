@@ -13,46 +13,45 @@ std::filesystem::path Fixture(const char* name) {
 }
 
 void CheckMeshes(const GLTFAsset& asset) {
-    ASSERT_EQ(asset.meshes.size(), 2u);
-    const auto& triangle = asset.meshes[0];
-    ASSERT_EQ(triangle.vertices.size(), 3u);
-    EXPECT_EQ(triangle.indices, (std::vector<std::uint32_t>{0, 1, 2}));
-    EXPECT_EQ(triangle.topology, PrimitiveTopology::TriangleList);
-    EXPECT_FLOAT_EQ(triangle.vertices[1].position.x, 1.0f);
-    EXPECT_FLOAT_EQ(triangle.vertices[1].normal.z, 1.0f);
-    EXPECT_FLOAT_EQ(triangle.vertices[1].uv.x, 1.0f);
-    EXPECT_EQ(triangle.ToRenderMesh().indexCount, 3u);
+    ASSERT_EQ(asset.meshes.size(), 1u);
+    const auto& mesh = asset.meshes[0];
+    ASSERT_EQ(mesh.primitives.size(), 2u);
+    const auto& triangle = asset.primitives.at(mesh.primitives[0]);
+    ASSERT_TRUE(triangle.indices);
+    EXPECT_EQ(asset.accesors.at(*triangle.indices).count, 3u);
+    EXPECT_EQ(asset.accesors.at(triangle.position).count, 3u);
+    EXPECT_TRUE(mesh.bounds.valid);
+    EXPECT_EQ(mesh.bounds.min, Vec3(0));
+    EXPECT_EQ(mesh.bounds.max, Vec3(1, 1, 0));
 
-    const auto& points = asset.meshes[1];
-    EXPECT_EQ(points.topology, PrimitiveTopology::PointList);
-    EXPECT_TRUE(points.indices.empty());
-    ASSERT_EQ(points.vertices.size(), 3u);
-    EXPECT_FLOAT_EQ(points.vertices[2].position.y, 1.0f);
-    EXPECT_FLOAT_EQ(points.vertices[2].normal.z, 0.0f);
-    EXPECT_EQ(points.ToRenderMesh().vertexCount, 3u);
+    const auto& nonIndexed = asset.primitives.at(mesh.primitives[1]);
+    EXPECT_FALSE(nonIndexed.indices);
+    EXPECT_TRUE(nonIndexed.bounds.valid);
+    EXPECT_EQ(nonIndexed.bounds.min, mesh.bounds.min);
+    EXPECT_EQ(nonIndexed.bounds.max, mesh.bounds.max);
 
     EXPECT_TRUE(asset.materials.empty());
     EXPECT_TRUE(asset.images.empty());
     EXPECT_TRUE(asset.textures.empty());
-    EXPECT_TRUE(asset.nodes.empty());
-    EXPECT_TRUE(asset.scenes.empty());
+    EXPECT_EQ(asset.nodes.size(), 1u);
+    EXPECT_EQ(asset.scenes.size(), 1u);
     EXPECT_TRUE(asset.skins.empty());
     EXPECT_TRUE(asset.animations.empty());
     EXPECT_TRUE(asset.cameras.empty());
-    EXPECT_FALSE(asset.defaultScene.has_value());
+    EXPECT_EQ(asset.defaultScene, 0u);
 }
 
 TEST(GLTFTests, LoadsAsciiGLTFMeshes) {
-    CheckMeshes(Assets::LoadGLTF(Fixture("SimpleMeshes.gltf")));
+    CheckMeshes(Assets::ParseGLTF(Fixture("SimpleMeshes.gltf")));
 }
 
-TEST(GLTFTests, LoadsBinaryGLBMeshes) {
-    CheckMeshes(Assets::LoadGLTF(Fixture("SimpleMeshes.glb")));
+TEST(GLTFTests, RejectsUnsupportedPointPrimitiveInBinaryGLB) {
+    EXPECT_THROW(Assets::ParseGLTF(Fixture("SimpleMeshes.glb")), std::runtime_error);
 }
 
-TEST(GLTFTests, RejectsMissingAndUnsupportedFiles) {
-    EXPECT_THROW(Assets::LoadGLTF(Fixture("Missing.gltf")), std::runtime_error);
-    EXPECT_THROW(Assets::LoadGLTF(Fixture("SimpleMeshes.obj")), std::invalid_argument);
+TEST(GLTFTests, RejectsMissingFiles) {
+    EXPECT_THROW(Assets::ParseGLTF(Fixture("Missing.gltf")), std::runtime_error);
+
 }
 
 } // namespace

@@ -1,5 +1,6 @@
 #include <Lighthouse/Engine/Core/Profiling.hpp>
 #include <Lighthouse/Engine/Assets/Assets.hpp>
+#include <Lighthouse/Engine/Assets/GLTFAccessorReader.hpp>
 
 #include <fastgltf/core.hpp>
 #include <fastgltf/tools.hpp>
@@ -28,7 +29,9 @@ GLTFAsset LoadGLTFImpl(const std::filesystem::path& path) {
     fastgltf::Parser parser(Extensions::KHR_lights_punctual |
                             Extensions::KHR_texture_transform |
                             Extensions::KHR_materials_unlit |
+#if FASTGLTF_ENABLE_DEPRECATED_EXT
                             Extensions::KHR_materials_pbrSpecularGlossiness |
+#endif
                             Extensions::KHR_materials_anisotropy |
                             Extensions::KHR_materials_clearcoat |
                             Extensions::KHR_materials_diffuse_transmission |
@@ -136,6 +139,7 @@ GLTFAsset LoadGLTFImpl(const std::filesystem::path& path) {
         gltfAsset.accesors.push_back(std::move(result));
     }
 
+    std::unordered_map<std::uint32_t, AABB> positionBounds;
     for (const auto& mesh : asset->meshes) {
         MeshAsset result;
         for (const auto& primitive : mesh.primitives) {
@@ -169,6 +173,35 @@ GLTFAsset LoadGLTFImpl(const std::filesystem::path& path) {
                         throw std::runtime_error("PrimitiveAsset cannot represent attribute: " + std::string(name));
                 }
             }
+            if (output.position != UINT32_MAX) {
+                const auto [entry, inserted] = positionBounds.try_emplace(output.position);
+                if (inserted) {
+                    const auto& accessor = gltfAsset.accesors.at(output.position);
+                    if (accessor.count && accessor.type == AccessorType::Vec3 &&
+                        accessor.componentType == AccessorComponentType::float32) {
+                        if (accessor.min && accessor.max && accessor.min->count == 3 && accessor.max->count == 3) {
+                            const auto position = [](const AccessorBoundsArray& values) {
+                                Vec3 result;
+                                for (int i = 0; i < 3; ++i)
+                                    result[i] = values.dataType == AccessorBoundsArray::DataType::float64
+                                        ? static_cast<float>(values.float64_buffer[i])
+                                        : static_cast<float>(values.int64_buffer[i]);
+                                return result;
+                            };
+                            entry->second.Include(position(*accessor.min));
+                            entry->second.Include(position(*accessor.max));
+                        } else {
+                            const GLTFAccessorReader positions(gltfAsset, output.position, sizeof(float) * 3);
+                            for (std::size_t i = 0; i < accessor.count; ++i) {
+                                const auto value = positions.Read<std::array<float, 3>>(i);
+                                entry->second.Include(Vec3(value[0], value[1], value[2]));
+                            }
+                        }
+                    }
+                }
+                output.bounds = entry->second;
+                result.bounds.Include(output.bounds);
+            }
             result.primitives.push_back(index(gltfAsset.primitives.size()));
             gltfAsset.primitives.push_back(std::move(output));
         }
@@ -190,10 +223,12 @@ GLTFAsset LoadGLTFImpl(const std::filesystem::path& path) {
         markTexture(material.normalTexture, linearUse);
         markTexture(material.occlusionTexture, linearUse);
         markTexture(material.emissiveTexture, colorUse);
+#if FASTGLTF_ENABLE_DEPRECATED_EXT
         if (const auto& legacy = material.specularGlossiness) {
             markTexture(legacy->diffuseTexture, colorUse);
             markTexture(legacy->specularGlossinessTexture, colorUse);
         }
+#endif
         if (const auto& sheen = material.sheen) {
             markTexture(sheen->sheenColorTexture, colorUse);
             markTexture(sheen->sheenRoughnessTexture, linearUse);

@@ -296,6 +296,7 @@ void VulkanRenderDevice::Impl::Init(
     enabled12.pNext = &enabled13;
     vk::PhysicalDeviceFeatures enabledBase;
     enabledBase.multiDrawIndirect = features.features.multiDrawIndirect;
+    enabledBase.fillModeNonSolid = features.features.fillModeNonSolid;
     enabledBase.samplerAnisotropy = features.features.samplerAnisotropy;
     std::vector<std::vector<float>> priorities(families.size());
     for (const auto& slot : slots)

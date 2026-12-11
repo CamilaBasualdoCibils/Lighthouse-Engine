@@ -48,6 +48,29 @@ struct RenderMeshVertexData {
     MemoryDesc memory{};
 };
 
+struct AABB {
+    Vec3 min{};
+    Vec3 max{};
+    bool valid{};
+
+    void Include(Vec3 position) {
+        if (!valid) {
+            min = max = position;
+            valid = true;
+            return;
+        }
+        min = glm::min(min, position);
+        max = glm::max(max, position);
+    }
+
+    void Include(const AABB& bounds) {
+        if (bounds.valid) {
+            Include(bounds.min);
+            Include(bounds.max);
+        }
+    }
+};
+
 struct RenderMesh {
     VertexLayout layout;
     std::vector<RenderMeshVertexBufferBinding> vertexBuffers;
@@ -60,6 +83,7 @@ struct RenderMesh {
     std::uint32_t vertexCount{};
     std::uint32_t indexCount{};
     std::uint32_t instanceCount{1};
+    AABB bounds;
 };
 
 class RenderMeshBuilder {

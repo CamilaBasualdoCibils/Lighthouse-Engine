@@ -174,6 +174,7 @@ struct OpenGLRenderDevice::Impl
     BlendState blend;
     GLint drawIndexLocation{-1};
     DepthStencilState depthStencil;
+    PolygonMode polygonMode{PolygonMode::Fill};
   };
   struct ResourceTables
   {

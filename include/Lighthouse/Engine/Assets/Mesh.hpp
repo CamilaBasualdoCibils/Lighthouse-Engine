@@ -40,6 +40,9 @@ public:
     std::vector<std::uint32_t> indices;
     PrimitiveTopology topology{PrimitiveTopology::TriangleList};
 
+    AABB bounds;
+    void ComputeBounds();
+
     RenderMesh ToRenderMesh() const override;
 };
 

@@ -1676,6 +1676,7 @@ OpenGLRenderDevice::CreatePipeline(const GraphicsPipelineDesc& desc)
   pipeline.topology = desc.topology;
   pipeline.blend = desc.blend;
   pipeline.depthStencil=desc.depthStencil;
+  pipeline.polygonMode = desc.polygonMode;
   pipeline.drawIndexLocation = glGetUniformLocation(program,"EESG_draw.index");
   m_impl->resources.pipelines.emplace(handle, std::move(pipeline));
   return handle;

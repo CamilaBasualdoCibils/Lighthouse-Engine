@@ -178,10 +178,12 @@ struct PrimitiveAsset
   // n is the index of the texcoord set (e.g., TEXCOORDS_0, TEXCOORDS_1, etc.)
   // m is an accesor index
   std::unordered_map<uint32_t, uint32_t> texcoords, colors, joints, weights;
+  AABB bounds;
 };
 struct MeshAsset
 {
   std::vector<uint32_t> primitives;
+  AABB bounds;
 };
 struct MaterialAsset
 {

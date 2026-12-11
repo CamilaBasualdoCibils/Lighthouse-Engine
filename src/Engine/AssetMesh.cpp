@@ -37,13 +37,28 @@ RenderMesh Mesh2D::ToRenderMesh() const {
     return builder.Build();
 }
 
+namespace {
+AABB BoundsOf(const std::vector<Mesh3DVertex>& vertices) {
+    AABB bounds;
+    for (const auto& vertex : vertices)
+        bounds.Include(vertex.position);
+    return bounds;
+}
+}
+
+void Mesh3D::ComputeBounds() {
+    bounds = BoundsOf(vertices);
+}
+
 RenderMesh Mesh3D::ToRenderMesh() const {
     RenderMeshBuilder builder;
     builder.Attribute("POSITION", VertexFormat::Float3, 0, 0, offsetof(Mesh3DVertex, position))
         .Attribute("NORMAL", VertexFormat::Float3, 1, 0, offsetof(Mesh3DVertex, normal))
         .Attribute("TEXCOORD0", VertexFormat::Float2, 2, 0, offsetof(Mesh3DVertex, uv));
     SetGeometry(builder, vertices, indices, topology);
-    return builder.Build();
+    auto mesh = builder.Build();
+    mesh.bounds = BoundsOf(vertices);
+    return mesh;
 }
 
 } // namespace Lighthouse

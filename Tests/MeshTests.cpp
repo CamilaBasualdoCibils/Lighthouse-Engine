@@ -301,3 +301,19 @@ TEST(MeshTests, Mesh3DProducesPositionNormalAndUvLayout) {
 }
 
 } // namespace
+
+TEST(MeshTests, ComputesLocalBoundsAndPreservesThemInRenderMesh) {
+    Lighthouse::Mesh3D mesh;
+    mesh.ComputeBounds();
+    EXPECT_FALSE(mesh.bounds.valid);
+    mesh.vertices = {{{-5, -4, -3}}, {{-3, -6, -2}}, {{-4, -2, -5}}};
+    mesh.ComputeBounds();
+    EXPECT_TRUE(mesh.bounds.valid);
+    EXPECT_EQ(mesh.bounds.min, Lighthouse::Vec3(-5, -6, -5));
+    EXPECT_EQ(mesh.bounds.max, Lighthouse::Vec3(-3, -2, -2));
+
+    mesh.vertices[1].position.x = 4;
+    mesh.ComputeBounds();
+    EXPECT_EQ(mesh.bounds.max, Lighthouse::Vec3(4, -2, -2));
+    EXPECT_EQ(mesh.ToRenderMesh().bounds.max, mesh.bounds.max);
+}

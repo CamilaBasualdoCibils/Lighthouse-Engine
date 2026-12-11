@@ -630,6 +630,8 @@ struct DepthStencilState
   StencilMode stencil{StencilMode::Disabled};
 };
 
+enum class PolygonMode { Fill, Line };
+
 struct GraphicsPipelineDesc
 {
   ShaderModuleHandle vertexShader;
@@ -645,6 +647,7 @@ struct GraphicsPipelineDesc
   BlendState blend; // Shared by all color attachments; disabled by default.
   DepthStencilState depthStencil;
   std::uint32_t viewMask{};
+  PolygonMode polygonMode{PolygonMode::Fill};
 };
 
 // Material hit-group library, linked by the scene tracing pipeline. Shader
